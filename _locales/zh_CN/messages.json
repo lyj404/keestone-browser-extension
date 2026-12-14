@@ -41,6 +41,24 @@
   "fill": {
     "message": "填充"
   },
+  "autoFillOff": {
+    "message": "开启"
+  },
+  "autoFillOn": {
+    "message": "已开启"
+  },
+  "autoFillLabel": {
+    "message": "为已保存的网站自动填充"
+  },
+  "disableSiteAutoFill": {
+    "message": "关闭已有单站设置"
+  },
+  "autoFillPermissionDenied": {
+    "message": "允许扩展访问 HTTPS 网站后即可开启自动填充。"
+  },
+  "chooseAccount": {
+    "message": "请选择要填入的账号。"
+  },
   "copyTotp": {
     "message": "复制验证码"
   },

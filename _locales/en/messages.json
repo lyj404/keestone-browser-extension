@@ -41,6 +41,24 @@
   "fill": {
     "message": "Fill"
   },
+  "autoFillOff": {
+    "message": "Enable"
+  },
+  "autoFillOn": {
+    "message": "On"
+  },
+  "autoFillLabel": {
+    "message": "Autofill for saved sites"
+  },
+  "disableSiteAutoFill": {
+    "message": "Turn off earlier site settings"
+  },
+  "autoFillPermissionDenied": {
+    "message": "Allow access to HTTPS sites to enable autofill."
+  },
+  "chooseAccount": {
+    "message": "Choose which account to fill."
+  },
   "copyTotp": {
     "message": "Copy code"
   },

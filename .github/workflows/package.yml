@@ -1,0 +1,64 @@
+name: Package browser extension
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    outputs:
+      archive: ${{ steps.zip.outputs.archive }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Create extension ZIP
+        id: zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./dist/manifest.json').version")
+          if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]]; then
+            echo "::error::Invalid extension version in manifest.json."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME must match manifest.json version v$version."
+            exit 1
+          fi
+          archive="KeeStone-Browser-Extension-v$version.zip"
+          mkdir -p artifacts
+          (cd dist && zip -q -r "$GITHUB_WORKSPACE/artifacts/$archive" .)
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-extension-zip
+          path: artifacts/${{ steps.zip.outputs.archive }}
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-extension-zip
+          path: artifacts
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: artifacts/${{ needs.package.outputs.archive }}
+          fail_on_unmatched_files: true
+          generate_release_notes: true

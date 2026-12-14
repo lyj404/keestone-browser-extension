@@ -8,6 +8,7 @@
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzVgWmGvsPk9+fqQMqqYLLyF2DnZYqKofev8tRRQV56Sg6BTL/mxzEqlGipmk3GgPa5UlJjsS5Ap4CnAA4oTqG6pz8W6sYw9OqDwx6A2/1girmzP59x+OSX0uipCBrtyiLhKtxdEilCBS/bIpRwNaAtmGp98R6pfj1l4Q9N/1QLtbzsq20N1MqmszZSv6/C6boeM1nw1cYH1z3lnb7M7ggc1O0yaNsVYfhIdHTa3ErjVDRvUDk0CZtsSk2J7HCmzRr+wWM2h81fmlcWISdVvyAeSKWqQP+wilT0eVBhZZ94zjhRImhKFlb0LoeCMbqJUBxwf/XimxxDPh/jkpUvcDGQIDAQAB",
   "incognito": "not_allowed",
   "permissions": ["activeTab", "scripting", "nativeMessaging", "storage", "clipboardWrite"],
+  "optional_host_permissions": ["https://*/*"],
   "background": { "service_worker": "js/background.js", "type": "module" },
   "action": {
     "default_popup": "popup.html",

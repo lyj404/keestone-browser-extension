@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import {autoFillIntentKey, globalAutoFillId, globalAutoFillMatch, httpsOrigin, legacyAutoFillSite} from '../dist/js/protocol.js';
+
+test('autofill requires a permitted document, one account and an eligible form', async () => {
+  const id = 'fixture-extension';
+  const popup = `chrome-extension://${id}/popup.html`;
+  const href = 'https://example.test/login';
+  const secondHref = 'https://second.test:8443/login';
+  const legacy = legacyAutoFillSite(href);
+  const sender = {id, tab: {id: 1}, documentId: 'current', frameId: 0, url: href};
+  const tab = {id: 1, url: href};
+  const scripts = new Map([[legacy.id, {id: legacy.id, matches: [legacy.match]}]]);
+  const grants = new Set([legacy.match]);
+  const nativeCalls = [];
+  const executions = [];
+  const session = new Map();
+  let listener;
+  let permissionAdded;
+  let activated;
+  let watcherInjections = 0;
+  let eligible = true;
+  let truncated = false;
+  const accounts = [{id: 'first', title: 'Fixture', username: 'fixture-user', hasTotp: false}];
+
+  globalThis.chrome = {
+    runtime: {
+      id,
+      getURL: () => popup,
+      onMessage: {addListener: (callback) => listener = callback},
+      sendNativeMessage: async (_, request) => {
+        nativeCalls.push(request);
+        if (request.method === 'status') return {status: 'locked'};
+        if (request.method === 'listAccounts') {
+          const matched = [httpsOrigin(href), httpsOrigin(secondHref)].includes(request.origin);
+          return {accounts: matched ? accounts : [], session: 'vault-session', truncated};
+        }
+        if (request.method === 'getLogin') return {username: 'fixture-user', password: 'fixture password'};
+        throw new Error(`Unexpected native request ${request.method}`);
+      },
+    },
+    storage: {
+      local: {setAccessLevel: async () => {}, get: async () => ({})},
+      session: {
+        get: async (key) => ({[key]: session.get(key)}),
+        remove: async (key) => session.delete(key),
+      },
+    },
+    tabs: {query: async () => [tab], onActivated: {addListener: (callback) => activated = callback}},
+    windows: {onFocusChanged: {addListener: () => {}}},
+    permissions: {
+      contains: async ({origins}) => origins.every((origin) => grants.has(origin)),
+      getAll: async () => ({origins: [...grants]}),
+      remove: async ({origins}) => origins.forEach((origin) => grants.delete(origin)),
+      onAdded: {addListener: (callback) => permissionAdded = callback},
+      onRemoved: {addListener: () => {}},
+    },
+    scripting: {
+      getRegisteredContentScripts: async ({ids} = {}) =>
+        [...scripts.values()].filter((script) => !ids || ids.includes(script.id)),
+      registerContentScripts: async (entries) => entries.forEach((script) => scripts.set(script.id, script)),
+      unregisterContentScripts: async ({ids}) => ids.forEach((scriptId) => scripts.delete(scriptId)),
+      executeScript: async (request) => {
+        if (request.target.frameIds) return [{documentId: 'current', frameId: 0, result: tab.url}];
+        assert.deepEqual(request.target, {tabId: 1, documentIds: ['current']});
+        if (request.files) {
+          watcherInjections++;
+          return [];
+        }
+        executions.push(request.args);
+        return [{frameId: 0, result: eligible ? {ok: true} : {error: 'autoFillSkipped'}}];
+      },
+    },
+  };
+  try {
+    await import('../dist/js/background.js');
+    const send = (request, from) => new Promise((resolve) => {
+      if (!listener(request, from, resolve)) resolve(undefined);
+    });
+    const attempt = (from = sender) => send({action: 'autoFill', href: from.url}, from);
+    const fromPopup = (request) => send(request, {id, url: popup});
+    const toggle = (enabled) => fromPopup({action: 'setAutoFill', enabled});
+
+    assert.deepEqual(await fromPopup({action: 'load'}), {status: 'locked', autoFillMode: 'sites'});
+    nativeCalls.length = 0;
+    assert.deepEqual(await attempt({...sender, url: secondHref}), {filled: false});
+    assert.deepEqual(nativeCalls, []);
+    assert.deepEqual(await toggle(true), {error: 'autoFillPermissionDenied'});
+    assert.equal(scripts.has(legacy.id), true);
+    assert.deepEqual(await attempt(), {filled: true});
+    nativeCalls.length = 0;
+    grants.add(globalAutoFillMatch);
+    assert.deepEqual(await toggle(true), {ok: true});
+    assert.deepEqual(scripts.get(globalAutoFillId).matches, ['https://*/*']);
+    assert.equal(scripts.get(globalAutoFillId).persistAcrossSessions, true);
+    assert.equal(scripts.has(legacy.id), false);
+    assert.equal(watcherInjections, 1);
+    assert.equal(await attempt({...sender, frameId: 1}), undefined);
+    assert.equal(await attempt({...sender, tab: {id: 1, incognito: true}}), undefined);
+    assert.deepEqual(await attempt({...sender, url: 'https://example.test:8443/login'}), {filled: false});
+    assert.deepEqual(nativeCalls, []);
+
+    eligible = false;
+    assert.deepEqual(await attempt(), {filled: false});
+    assert.deepEqual(nativeCalls, []);
+    eligible = true;
+    accounts.push({...accounts[0], id: 'second'});
+    assert.deepEqual(await attempt(), {filled: false, waitForFocus: true});
+    assert.deepEqual(nativeCalls.map((request) => request.method), ['listAccounts']);
+    accounts.pop();
+    truncated = true;
+    assert.deepEqual(await attempt(), {filled: false, waitForFocus: true});
+    truncated = false;
+
+    assert.deepEqual(await attempt(), {filled: true});
+    assert.deepEqual(nativeCalls.at(-1), {
+      version: 1, method: 'getLogin', token: undefined,
+      origin: httpsOrigin(href), id: 'first', session: 'vault-session',
+    });
+    assert.deepEqual(executions.at(-1), [href, {username: 'fixture-user', password: 'fixture password'}, true]);
+    tab.url = secondHref;
+    activated();
+    await new Promise(setImmediate);
+    assert.equal(watcherInjections, 2);
+    assert.deepEqual(await attempt({...sender, url: secondHref}), {filled: true});
+    assert.equal(nativeCalls.at(-1).origin, 'https://second.test:8443');
+
+    tab.url = 'https://second.test:443/login';
+    assert.deepEqual(await attempt({...sender, url: tab.url}), {filled: false, waitForFocus: true});
+    assert.equal(nativeCalls.at(-1).method, 'listAccounts');
+    assert.equal(nativeCalls.at(-1).origin, 'https://second.test:443');
+    await toggle(false);
+    assert.equal(scripts.size, 0);
+    assert.equal(grants.size, 0);
+    assert.deepEqual(await attempt(), {filled: false});
+
+    session.set(autoFillIntentKey, Date.now() + 60_000);
+    grants.add(globalAutoFillMatch);
+    permissionAdded({origins: [globalAutoFillMatch]});
+    await new Promise(setImmediate);
+    assert.equal(scripts.has(globalAutoFillId), true);
+    assert.equal(session.has(autoFillIntentKey), false);
+  } finally {
+    delete globalThis.chrome;
+  }
+});

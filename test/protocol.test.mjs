@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 
-import {httpsOrigin} from '../dist/js/protocol.js';
+import {globalAutoFillMatch, httpsOrigin, legacyAutoFillSite} from '../dist/js/protocol.js';
 
 const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
@@ -14,8 +14,21 @@ test('manifest is bound to the host allowlist and has scoped page access', () =>
   assert.equal(id, read('extension-id.txt').trim());
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.host_permissions, undefined);
+  assert.deepEqual(manifest.optional_host_permissions, [globalAutoFillMatch]);
   assert.equal(manifest.content_scripts, undefined);
   assert.equal(manifest.externally_connectable, undefined);
+});
+
+test('legacy single-site registrations retain their exact origin identifiers', () => {
+  const first = legacyAutoFillSite('https://Example.com/login');
+  const alternate = legacyAutoFillSite('https://example.com:8443/login');
+  assert.equal(first.match, 'https://example.com/*');
+  assert.equal(first.id, 'autofill-aHR0cHM6Ly9leGFtcGxlLmNvbTo0NDM');
+  assert.equal(alternate.match, first.match);
+  assert.notEqual(alternate.id, first.id);
+  assert.deepEqual(legacyAutoFillSite('https://example.com:443/next'), first);
+  assert.equal(legacyAutoFillSite('http://example.com'), null);
+  assert.equal(legacyAutoFillSite('https://*/'), null);
 });
 
 test('browser origin uses the browser-normalized HTTPS host and effective port', () => {

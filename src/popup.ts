@@ -1,4 +1,7 @@
-import type {LoadResult, PopupReply, PopupRequest} from './protocol.js';
+import {
+  autoFillIntentKey, globalAutoFillMatch,
+  type AutoFillMode, type LoadResult, type PopupReply, type PopupRequest,
+} from './protocol.js';
 
 const text = (key: string, substitutions?: string | string[]) =>
   chrome.i18n.getMessage(key, substitutions);
@@ -10,6 +13,9 @@ const logins = element<HTMLElement>('logins');
 const accounts = element<HTMLUListElement>('accounts');
 const generator = element<HTMLDetailsElement>('generator');
 const pairCode = element<HTMLInputElement>('pair-code');
+const autoFill = element<HTMLButtonElement>('auto-fill');
+const autoFillSettings = element<HTMLElement>('auto-fill-settings');
+const disableSiteAutoFill = element<HTMLButtonElement>('disable-site-auto-fill');
 let busy = false;
 let feedbackTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -49,11 +55,40 @@ function showLoadError(error: string) {
   status.textContent = errorText(error);
 }
 
+function showAutoFill(mode?: AutoFillMode) {
+  autoFillSettings.hidden = mode === undefined;
+  const enabled = mode === 'global';
+  autoFill.textContent = text(enabled ? 'autoFillOn' : 'autoFillOff');
+  autoFill.setAttribute('aria-pressed', String(enabled));
+  autoFill.onclick = () => void run(() => setAutoFill(!enabled));
+  disableSiteAutoFill.hidden = mode !== 'sites';
+}
+
+async function setAutoFill(enabled: boolean) {
+  if (enabled) {
+    const remember = chrome.storage.session.set({[autoFillIntentKey]: Date.now() + 5 * 60_000});
+    const ask = chrome.permissions.request({origins: [globalAutoFillMatch]});
+    const [, granted] = await Promise.all([remember, ask]);
+    if (!granted) {
+      await chrome.storage.session.remove(autoFillIntentKey);
+      showFeedback(text('autoFillPermissionDenied'));
+      return;
+    }
+  }
+  const result = await send({action: 'setAutoFill', enabled});
+  if (enabled) await chrome.storage.session.remove(autoFillIntentKey);
+  if ('error' in result) await showActionError(result.error);
+  else await refresh();
+}
+
 function showVault(reply: LoadResult) {
   pair.hidden = true;
   generator.hidden = false;
   logins.hidden = !reply.target;
   accounts.replaceChildren();
+  if (reply.target) {
+    element<HTMLHeadingElement>('site').textContent = new URL(reply.target.href).host;
+  }
   if (reply.status === 'locked') {
     status.textContent = text('locked');
     return;
@@ -63,10 +98,11 @@ function showVault(reply: LoadResult) {
     return;
   }
   const {target, session} = reply;
-  const site = element<HTMLHeadingElement>('site');
-  site.textContent = new URL(target.href).host;
-  status.textContent = reply.truncated ? text('truncated') : reply.accounts?.length ? '' : text('noMatches');
-  for (const account of reply.accounts ?? []) {
+  const matches = reply.accounts ?? [];
+  const needsChoice = reply.truncated || matches.length > 1;
+  status.textContent = reply.truncated ? text('truncated') : needsChoice
+    ? text('chooseAccount') : matches.length ? '' : text('noMatches');
+  for (const account of matches) {
     const item = document.createElement('li');
     item.className = 'row';
     const label = document.createElement('div');
@@ -84,11 +120,13 @@ function showVault(reply: LoadResult) {
     if (account.hasTotp) {
       item.append(actionButton('copyTotp', () => copyTotp({action: 'totp', target, session, id: account.id})));
     }
-    item.append(actionButton('fill', async () => {
-      const result = await send({action: 'fill', target, session, id: account.id});
-      if ('error' in result) await showActionError(result.error);
-      else if ('ok' in result) showFeedback(text('filled'));
-    }));
+    if (needsChoice) {
+      item.append(actionButton('fill', async () => {
+        const result = await send({action: 'fill', target, session, id: account.id});
+        if ('error' in result) await showActionError(result.error);
+        else if ('ok' in result) showFeedback(text('filled'));
+      }));
+    }
     accounts.append(item);
   }
 }
@@ -103,6 +141,7 @@ function actionButton(key: string, action: () => Promise<void>) {
 
 async function refresh() {
   const reply = await send({action: 'load'});
+  showAutoFill(reply.autoFillMode);
   if ('error' in reply) showLoadError(reply.error);
   else if ('status' in reply) showVault(reply);
 }
@@ -148,6 +187,7 @@ for (const node of document.querySelectorAll<HTMLElement>('[data-message]')) {
   node.textContent = text(node.dataset.message!);
 }
 element('refresh').addEventListener('click', () => void run(refresh));
+disableSiteAutoFill.addEventListener('click', () => void run(() => setAutoFill(false)));
 pair.addEventListener('submit', (event) => {
   event.preventDefault();
   void run(async () => {

@@ -1,39 +1,42 @@
-# KeeStone 浏览器扩展
+[中文](README_ZH.md) | **English**
 
-在 Linux 上通过 Chrome 或 Chromium 使用正在运行的 KeeStone。扩展支持按当前站点匹配账号、手动填充登录表单、复制 TOTP 和生成密码。桌面端负责解锁和维护 KDBX。已配对的扩展可以在密码库锁定时生成密码。
+# KeeStone Browser Extension
 
-## 构建和安装
+Connect Chrome or Chromium to a running KeeStone desktop app on Windows, Linux, or macOS. The extension matches logins to the current site, autofills sign-in fields, copies TOTP codes, and generates passwords. KeeStone manages and unlocks the KDBX vault. A paired extension can generate passwords while the vault is locked.
 
-从仓库根目录运行以下命令。需要 Node.js、npm、Rust、Python 3，以及包含浏览器集成功能的 KeeStone Linux 桌面构建。
+## Installation
 
-```bash
-npm --prefix browser-extension ci
-npm --prefix browser-extension run build
-cargo build --release --locked --manifest-path native/keestone-browser-host/Cargo.toml
-python3 browser-extension/scripts/native-host.py install \
-  --binary native/keestone-browser-host/target/release/keestone-browser-host
+Download `KeeStone-Browser-Extension-v*.zip` from [GitHub Releases](https://github.com/lyj404/keestone-browser-extension/releases) and extract it. To build from source, run the following commands at the extension repository root with Node.js 20 or later.
+
+```sh
+npm ci
+npm run build
 ```
 
-1. 打开 Chrome 或 Chromium 的 `chrome://extensions`，启用开发者模式，选择「加载已解压的扩展程序」，选中 `browser-extension/dist`。
-2. 启动 KeeStone，打开并解锁密码库。进入「设置 → 通用」，开启「浏览器集成」，创建并复制配对码。
-3. 打开扩展弹窗，粘贴配对码并点击「配对」。打开登录页后再次打开弹窗，选择匹配条目并点击「填充」。
+1. Register the native host by following the [KeeStone native host setup guide](https://github.com/lyj404/keestone/tree/main/native/keestone-browser-host). Open `chrome://extensions`, turn on **Developer mode**, and select **Load unpacked**. Choose `dist` if you built from source, or the extracted directory containing `manifest.json`.
+2. Start KeeStone and unlock your vault. Open **Settings → General**, enable **Browser integration**, and create a pairing code.
+3. Open the extension popup, paste the code, and select **Pair**. To use autofill, turn on **Autofill for saved sites** and grant access to HTTPS sites once. New saved sites use the same setting.
 
-主机安装脚本默认注册到 Chrome 和 Chromium 的当前用户配置目录。可用 `--browser chrome` 或 `--browser chromium` 只注册一个浏览器。通过 `--user-data-dir` 启动的独立配置可在注册时传入同一路径和对应的 `--browser`。首版针对原生 Linux 浏览器包，沙盒打包版本需要能访问本机套接字和已安装的主机程序。
+To update an unpacked installation, extract the new ZIP into the same extension directory and select **Reload** on the KeeStone card in `chrome://extensions`.
 
-## 填充条件
+## Autofill
 
-在 KDBX 条目的 URL 字段中保存带 `https://` 的地址，多个地址可用换行或分号分隔。每个地址按主机名和端口独立匹配。国际化域名使用浏览器的 ASCII（Punycode）形式。
+Save an `https://` address in the entry's URL field. Separate multiple addresses with line breaks or semicolons. KeeStone matches the hostname and port of each address. Use the ASCII (Punycode) form for internationalized domains.
 
-填充支持顶层页面中可明确识别、通过 POST 提交给当前站点的登录表单。扩展填入用户名和密码，由用户提交。切换或重载页面后请重新打开弹窗。弹窗的「刷新」可在桌面端解锁或重新启动后恢复连接。
+Autofill works in top-level HTTPS pages with a sign-in form that submits a POST to the current site, or with a JavaScript login panel whose account field, password field, and sign-in control can be identified. KeeStone autofills empty fields when the vault is unlocked and exactly one saved account matches. If several accounts match, select one in the extension popup. Submit the form in the browser when ready.
 
-## 卸载
+Site-specific settings from older releases continue working until you enable global autofill. You can also turn off those site settings in the popup.
 
-在 KeeStone 中撤销配对，在浏览器中移除扩展，并运行 `python3 browser-extension/scripts/native-host.py uninstall` 删除主机注册及对应的可执行文件。安装时如果指定了 `--browser` 或 `--user-data-dir`，卸载时传入相同参数。
+## Uninstall
 
-## 自动检查
+Revoke the pairing in KeeStone and remove the extension from the browser. To remove the desktop connection as well, follow the [native host setup guide](https://github.com/lyj404/keestone/tree/main/native/keestone-browser-host).
 
-```bash
-npm --prefix browser-extension test
-cargo test --locked --manifest-path native/keestone-browser-host/Cargo.toml
-flutter test test/browser_integration_test.dart
+## Development and releases
+
+```sh
+npm test
 ```
+
+The public key in `manifest.json` determines the extension ID. If the key changes for distribution, update `extension-id.txt` here and the corresponding file in the KeeStone native host directory.
+
+To publish a ZIP on GitHub, update the version in `manifest.json` and push the matching version tag, such as `v0.1.0`. GitHub Actions runs the tests and attaches the ZIP to the GitHub Release. Run **Package browser extension** manually to generate a workflow artifact for testing.

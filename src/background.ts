@@ -1,12 +1,15 @@
 import {fillLogin} from './page.js';
 import {
-  hostName, httpsOrigin, tokenPattern,
-  type Account, type Failure, type PopupReply, type PopupRequest, type SiteTarget,
+  autoFillIntentKey, autoFillPrefix, globalAutoFillId, globalAutoFillMatch,
+  hostName, httpsOrigin, legacyAutoFillSite, tokenPattern,
+  type Account, type AutoFillMode, type Failure, type PopupReply, type PopupRequest, type SiteTarget,
 } from './protocol.js';
 
 const storageKey = 'connectionToken';
 const storageReady = chrome.storage.local.setAccessLevel({accessLevel: 'TRUSTED_CONTEXTS'});
 const popupUrl = chrome.runtime.getURL('popup.html');
+const autoFillsInProgress = new Set<string>();
+let autoFillSettings = Promise.resolve();
 
 type NativeResponse = Record<string, unknown>;
 
@@ -63,13 +66,17 @@ async function isCurrentDocument(target: SiteTarget): Promise<boolean> {
     current.documentId === target.documentId && current.href === target.href;
 }
 
-async function runFill(target: SiteTarget, login?: {username: string; password: string}): Promise<{ok: true} | Failure> {
+async function runFill(
+  target: SiteTarget,
+  login?: {username: string; password: string},
+  automatic = false,
+): Promise<{ok: true} | Failure> {
   if (!await isActive(target)) return {error: 'pageChanged'};
   try {
     const [execution] = await chrome.scripting.executeScript({
       target: {tabId: target.tabId, documentIds: [target.documentId]},
       func: fillLogin,
-      args: login ? [target.href, login] : [target.href],
+      args: [target.href, login ?? null, automatic],
     });
     return execution?.frameId === 0 ? execution.result ?? {error: 'pageChanged'} : {error: 'pageChanged'};
   } catch {
@@ -77,28 +84,134 @@ async function runFill(target: SiteTarget, login?: {username: string; password: 
   }
 }
 
+async function accountsFor(target: SiteTarget) {
+  const reply = await native('listAccounts', {origin: target.origin});
+  const error = failure(reply);
+  if (error) return error;
+  if (!Array.isArray(reply.accounts) || !reply.accounts.every(isAccount) || typeof reply.session !== 'string') {
+    return {error: 'transportError'};
+  }
+  return {session: reply.session, accounts: reply.accounts, truncated: reply.truncated === true};
+}
+
+async function autoFillEnabled(target: SiteTarget): Promise<boolean> {
+  if (httpsOrigin(target.href) !== target.origin) return false;
+  const legacy = legacyAutoFillSite(target.href);
+  const ids = legacy ? [globalAutoFillId, legacy.id] : [globalAutoFillId];
+  const scripts = await chrome.scripting.getRegisteredContentScripts({ids});
+  if (scripts.some((script) => script.id === globalAutoFillId) &&
+      await chrome.permissions.contains({origins: [globalAutoFillMatch]})) {
+    return true;
+  }
+  return Boolean(legacy && scripts.some((script) => script.id === legacy.id) &&
+    await chrome.permissions.contains({origins: [legacy.match]}));
+}
+
+async function autoFillMode(): Promise<AutoFillMode> {
+  const scripts = await chrome.scripting.getRegisteredContentScripts();
+  if (scripts.some((script) => script.id === globalAutoFillId) &&
+      await chrome.permissions.contains({origins: [globalAutoFillMatch]})) {
+    return 'global';
+  }
+  return scripts.some((script) => script.id !== globalAutoFillId && script.id.startsWith(autoFillPrefix))
+    ? 'sites' : 'off';
+}
+
+async function watchCurrentTab() {
+  const target = await captureTarget();
+  if ('error' in target) return;
+  try {
+    await chrome.scripting.executeScript({
+      target: {tabId: target.tabId, documentIds: [target.documentId]},
+      files: ['js/autofill.js'],
+    });
+  } catch {
+    // The document has closed or navigated. New pages use the registration.
+  }
+}
+
+async function updateAutoFill(enabled: boolean): Promise<PopupReply> {
+  const scripts = (await chrome.scripting.getRegisteredContentScripts())
+    .filter((script) => script.id.startsWith(autoFillPrefix));
+  if (enabled) {
+    if (!await chrome.permissions.contains({origins: [globalAutoFillMatch]})) {
+      return {error: 'autoFillPermissionDenied'};
+    }
+    if (!scripts.some((script) => script.id === globalAutoFillId)) {
+      await chrome.scripting.registerContentScripts([{
+        id: globalAutoFillId,
+        matches: [globalAutoFillMatch],
+        js: ['js/autofill.js'],
+        runAt: 'document_idle',
+        persistAcrossSessions: true,
+      }]);
+    }
+    const retired = scripts.filter((script) => script.id !== globalAutoFillId).map((script) => script.id);
+    if (retired.length) await chrome.scripting.unregisterContentScripts({ids: retired});
+    await watchCurrentTab();
+  } else {
+    if (scripts.length) await chrome.scripting.unregisterContentScripts({ids: scripts.map((script) => script.id)});
+    const grants = (await chrome.permissions.getAll()).origins?.filter((origin) => origin.startsWith('https://'));
+    if (grants?.length) await chrome.permissions.remove({origins: grants});
+    await chrome.storage.session.remove(autoFillIntentKey);
+  }
+  return {ok: true};
+}
+
+function setAutoFill(enabled: boolean): Promise<PopupReply> {
+  const setting = autoFillSettings.then(() => updateAutoFill(enabled));
+  autoFillSettings = setting.then(() => {}, () => {});
+  return setting;
+}
+
+async function autoFill(target: SiteTarget): Promise<{filled: boolean; waitForFocus?: boolean}> {
+  if (autoFillsInProgress.has(target.documentId)) return {filled: false};
+  autoFillsInProgress.add(target.documentId);
+  try {
+    if (!await autoFillEnabled(target) || !('ok' in await runFill(target, undefined, true))) {
+      return {filled: false};
+    }
+    const matches = await accountsFor(target);
+    if ('error' in matches) return {filled: false, waitForFocus: true};
+    if (matches.truncated || matches.accounts.length !== 1) {
+      return {filled: false, waitForFocus: true};
+    }
+    if (!await isActive(target) || !await autoFillEnabled(target)) {
+      return {filled: false};
+    }
+    const reply = await native('getLogin', {
+      origin: target.origin, id: matches.accounts[0].id, session: matches.session,
+    });
+    if (typeof reply.username !== 'string' || typeof reply.password !== 'string' ||
+        !await autoFillEnabled(target)) {
+      return {filled: false};
+    }
+    return {filled: 'ok' in await runFill(target, {username: reply.username, password: reply.password}, true)};
+  } finally {
+    autoFillsInProgress.delete(target.documentId);
+  }
+}
+
 async function load(): Promise<PopupReply> {
   const status = await native('status');
   const statusFailure = failure(status);
   if (statusFailure) return statusFailure;
+  if (status.status !== 'locked' && status.status !== 'ready') return {error: 'transportError'};
   if (status.status === 'locked') return {status: 'locked'};
-  if (status.status !== 'ready') return {error: 'transportError'};
   const target = await captureTarget();
   if ('error' in target) return {status: 'ready', siteError: target.error};
   if (!await isActive(target)) return {status: 'ready', siteError: 'pageChanged'};
-  const reply = await native('listAccounts', {origin: target.origin});
-  const listFailure = failure(reply);
-  if (listFailure) return listFailure;
-  if (!Array.isArray(reply.accounts) || !reply.accounts.every(isAccount) || typeof reply.session !== 'string') {
-    return {error: 'transportError'};
-  }
-  return {status: 'ready', target, session: reply.session, accounts: reply.accounts, truncated: reply.truncated === true};
+  const matches = await accountsFor(target);
+  if ('error' in matches) return matches;
+  return {status: 'ready', target, ...matches};
 }
 
 async function handle(request: PopupRequest): Promise<PopupReply> {
   switch (request.action) {
-    case 'load':
-      return load();
+    case 'load': {
+      const [reply, mode] = await Promise.all([load(), autoFillMode()]);
+      return {...reply, autoFillMode: mode};
+    }
     case 'pair': {
       if (!tokenPattern.test(request.code)) return {error: 'invalidPairingCode'};
       const reply = await native('pair', {code: request.code});
@@ -112,6 +225,8 @@ async function handle(request: PopupRequest): Promise<PopupReply> {
       const reply = await native('generatePassword', {...request.options});
       return failure(reply) ?? (typeof reply.password === 'string' ? {password: reply.password} : {error: 'transportError'});
     }
+    case 'setAutoFill':
+      return setAutoFill(request.enabled);
     case 'fill':
     case 'totp': {
       const {target, id, session} = request;
@@ -137,8 +252,54 @@ async function handle(request: PopupRequest): Promise<PopupReply> {
   }
 }
 
-chrome.runtime.onMessage.addListener((request: PopupRequest, sender, respond) => {
-  if (sender.id !== chrome.runtime.id || sender.url !== popupUrl || !request) return;
+chrome.runtime.onMessage.addListener((request: PopupRequest | {action: 'autoFill'; href: string}, sender, respond) => {
+  if (sender.id !== chrome.runtime.id || !request) return;
+  if (request.action === 'autoFill') {
+    const {tab, frameId, documentId, url} = sender;
+    if (frameId !== 0 || tab?.id === undefined || tab.incognito || !documentId || !url || url !== request.href) return;
+    const origin = httpsOrigin(url);
+    if (!origin) return;
+    void autoFill({tabId: tab.id, documentId, href: url, origin}).then(respond, () => respond({filled: false}));
+    return true;
+  }
+  if (sender.url !== popupUrl) return;
   void handle(request).then(respond, () => respond({error: 'internalError'}));
   return true;
+});
+
+// Pages that were already open when global autofill was enabled are not
+// covered by the dynamic registration until they next navigate.
+function watchLoadedTab() {
+  void autoFillMode().then((mode) => {
+    if (mode === 'global') return watchCurrentTab();
+  }).catch(() => {});
+}
+
+chrome.tabs.onActivated.addListener(watchLoadedTab);
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId !== chrome.windows.WINDOW_ID_NONE) watchLoadedTab();
+});
+
+// The permission prompt may dismiss the popup before its promise resolves.
+// Finish only the setup initiated by that popup's explicit button click.
+chrome.permissions.onAdded.addListener(({origins}) => {
+  if (!origins?.includes(globalAutoFillMatch)) return;
+  void chrome.storage.session.get(autoFillIntentKey).then(async (values) => {
+    const expiresAt = values[autoFillIntentKey];
+    if (typeof expiresAt !== 'number' || expiresAt < Date.now()) return;
+    await setAutoFill(true);
+    await chrome.storage.session.remove(autoFillIntentKey);
+  }).catch(() => {});
+});
+
+chrome.permissions.onRemoved.addListener(() => {
+  autoFillSettings = autoFillSettings.then(async () => {
+    const scripts = await chrome.scripting.getRegisteredContentScripts();
+    for (const script of scripts) {
+      if (script.id.startsWith(autoFillPrefix) && script.matches &&
+          !await chrome.permissions.contains({origins: script.matches})) {
+        await chrome.scripting.unregisterContentScripts({ids: [script.id]});
+      }
+    }
+  }).catch(() => {});
 });
