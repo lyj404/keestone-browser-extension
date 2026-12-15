@@ -38,6 +38,81 @@
   "generateAndCopy": {
     "message": "Generate and copy"
   },
+  "generateForSite": {
+    "message": "Generate and copy for this site"
+  },
+  "generatedForSite": {
+    "message": "Password copied. Use it on this site, then reopen KeeStone to save the login."
+  },
+  "saveLoginTitle": {
+    "message": "Save website login"
+  },
+  "savePromptsLabel": {
+    "message": "Ask to save after signing in"
+  },
+  "savePromptsPermissionDenied": {
+    "message": "Allow access to HTTPS sites to see save prompts after signing in."
+  },
+  "saveAfterLoginPrompt": {
+    "message": "Save this login to KeeStone?"
+  },
+  "loadingSaveGroups": {
+    "message": "Loading vault groups…"
+  },
+  "saveAfterLoginDismiss": {
+    "message": "Don’t save"
+  },
+  "draftExists": {
+    "message": "Save or discard the current login draft first."
+  },
+  "saveLoginHint": {
+    "message": "After signing in or creating the account, confirm the username and choose a vault group."
+  },
+  "saveEntryTitle": {
+    "message": "Title"
+  },
+  "saveTitleRequired": {
+    "message": "Enter a title for this login."
+  },
+  "saveUsername": {
+    "message": "Username or email"
+  },
+  "saveUsernameRequired": {
+    "message": "Enter the username you used on this site."
+  },
+  "saveGroup": {
+    "message": "Vault group"
+  },
+  "chooseSaveGroup": {
+    "message": "Choose a group"
+  },
+  "unnamedGroup": {
+    "message": "Unnamed group"
+  },
+  "saveLogin": {
+    "message": "Save to KeeStone"
+  },
+  "discardLogin": {
+    "message": "Discard draft"
+  },
+  "loginSaved": {
+    "message": "Login saved to KeeStone."
+  },
+  "draftUnavailable": {
+    "message": "This login draft expired or was discarded."
+  },
+  "draftVaultChanged": {
+    "message": "Open the vault you were using when you generated this password."
+  },
+  "groupUnavailable": {
+    "message": "That group is no longer available. Choose another group."
+  },
+  "saveFailed": {
+    "message": "KeeStone could not confirm the save. Try again."
+  },
+  "invalidRequest": {
+    "message": "Check the username and selected group, then try again."
+  },
   "fill": {
     "message": "Fill"
   },
@@ -58,6 +133,9 @@
   },
   "chooseAccount": {
     "message": "Choose which account to fill."
+  },
+  "inlineChooseAccount": {
+    "message": "Choose a KeeStone account"
   },
   "copyTotp": {
     "message": "Copy code"

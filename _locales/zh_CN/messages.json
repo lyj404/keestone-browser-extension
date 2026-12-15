@@ -38,6 +38,81 @@
   "generateAndCopy": {
     "message": "生成并复制"
   },
+  "generateForSite": {
+    "message": "为此网站生成并复制"
+  },
+  "generatedForSite": {
+    "message": "密码已复制。请在此网站使用该密码，然后重新打开 KeeStone 扩展保存账号。"
+  },
+  "saveLoginTitle": {
+    "message": "保存网站登录信息"
+  },
+  "savePromptsLabel": {
+    "message": "登录成功后询问是否保存"
+  },
+  "savePromptsPermissionDenied": {
+    "message": "允许访问 HTTPS 网站后，才能在登录成功时显示保存提示。"
+  },
+  "saveAfterLoginPrompt": {
+    "message": "保存这次登录到 KeeStone？"
+  },
+  "loadingSaveGroups": {
+    "message": "正在加载密码库分组…"
+  },
+  "saveAfterLoginDismiss": {
+    "message": "不保存"
+  },
+  "draftExists": {
+    "message": "请先保存或丢弃当前登录草稿。"
+  },
+  "saveLoginHint": {
+    "message": "登录或完成注册后，请核对账号并选择密码库分组。"
+  },
+  "saveEntryTitle": {
+    "message": "标题"
+  },
+  "saveTitleRequired": {
+    "message": "请输入这条登录记录的标题。"
+  },
+  "saveUsername": {
+    "message": "账号或邮箱"
+  },
+  "saveUsernameRequired": {
+    "message": "请输入在此网站使用的账号。"
+  },
+  "saveGroup": {
+    "message": "密码库分组"
+  },
+  "chooseSaveGroup": {
+    "message": "请选择分组"
+  },
+  "unnamedGroup": {
+    "message": "未命名分组"
+  },
+  "saveLogin": {
+    "message": "保存到 KeeStone"
+  },
+  "discardLogin": {
+    "message": "丢弃草稿"
+  },
+  "loginSaved": {
+    "message": "登录信息已保存到 KeeStone。"
+  },
+  "draftUnavailable": {
+    "message": "登录草稿已过期或已丢弃。"
+  },
+  "draftVaultChanged": {
+    "message": "请在 KeeStone 中打开生成此密码时使用的密码库。"
+  },
+  "groupUnavailable": {
+    "message": "该分组已不可用，请选择其他分组。"
+  },
+  "saveFailed": {
+    "message": "KeeStone 无法确认保存结果，请重试。"
+  },
+  "invalidRequest": {
+    "message": "请检查账号和所选分组后重试。"
+  },
   "fill": {
     "message": "填充"
   },
@@ -55,6 +130,9 @@
   },
   "autoFillPermissionDenied": {
     "message": "允许扩展访问 HTTPS 网站后即可开启自动填充。"
+  },
+  "inlineChooseAccount": {
+    "message": "选择 KeeStone 账号"
   },
   "chooseAccount": {
     "message": "请选择要填入的账号。"

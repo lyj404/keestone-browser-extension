@@ -3,7 +3,7 @@ import {test} from 'node:test';
 
 import {autoFillIntentKey, globalAutoFillId, globalAutoFillMatch, httpsOrigin, legacyAutoFillSite} from '../dist/js/protocol.js';
 
-test('autofill requires a permitted document, one account and an eligible form', async () => {
+test('autofill scopes account choices to a permitted document and fetches only the selected login', async () => {
   const id = 'fixture-extension';
   const popup = `chrome-extension://${id}/popup.html`;
   const href = 'https://example.test/login';
@@ -21,6 +21,7 @@ test('autofill requires a permitted document, one account and an eligible form',
   let activated;
   let watcherInjections = 0;
   let eligible = true;
+  let selectionValid = true;
   let truncated = false;
   const accounts = [{id: 'first', title: 'Fixture', username: 'fixture-user', hasTotp: false}];
 
@@ -47,7 +48,12 @@ test('autofill requires a permitted document, one account and an eligible form',
         remove: async (key) => session.delete(key),
       },
     },
-    tabs: {query: async () => [tab], onActivated: {addListener: (callback) => activated = callback}},
+    tabs: {
+      query: async () => [tab],
+      onActivated: {addListener: (callback) => activated = callback},
+      onRemoved: {addListener: () => {}},
+    },
+    alarms: {onAlarm: {addListener: () => {}}},
     windows: {onFocusChanged: {addListener: () => {}}},
     permissions: {
       contains: async ({origins}) => origins.every((origin) => grants.has(origin)),
@@ -69,7 +75,10 @@ test('autofill requires a permitted document, one account and an eligible form',
           return [];
         }
         executions.push(request.args);
-        return [{frameId: 0, result: eligible ? {ok: true} : {error: 'autoFillSkipped'}}];
+        const [, , action] = request.args;
+        const result = !eligible || (action.selection && !selectionValid)
+          ? {error: 'autoFillSkipped'} : {ok: true};
+        return [{frameId: 0, result}];
       },
     },
   };
@@ -79,16 +88,20 @@ test('autofill requires a permitted document, one account and an eligible form',
       if (!listener(request, from, resolve)) resolve(undefined);
     });
     const attempt = (from = sender) => send({action: 'autoFill', href: from.url}, from);
+    const select = (offer, accountId, from = sender) =>
+      send({action: 'selectAccount', href: from.url, offerId: offer.id, accountId}, from);
     const fromPopup = (request) => send(request, {id, url: popup});
     const toggle = (enabled) => fromPopup({action: 'setAutoFill', enabled});
 
-    assert.deepEqual(await fromPopup({action: 'load'}), {status: 'locked', autoFillMode: 'sites'});
+    assert.deepEqual(await fromPopup({action: 'load'}), {status: 'locked', autoFillMode: 'sites', savePrompts: false});
     nativeCalls.length = 0;
-    assert.deepEqual(await attempt({...sender, url: secondHref}), {filled: false});
+    assert.deepEqual(await attempt({...sender, url: secondHref}), {});
     assert.deepEqual(nativeCalls, []);
     assert.deepEqual(await toggle(true), {error: 'autoFillPermissionDenied'});
     assert.equal(scripts.has(legacy.id), true);
-    assert.deepEqual(await attempt(), {filled: true});
+    assert.deepEqual(await attempt(), {waitForFocus: true});
+    assert.equal(executions.at(-1)[2].offer.accounts.length, 1);
+    assert.deepEqual(nativeCalls.map((request) => request.method), ['listAccounts']);
     nativeCalls.length = 0;
     grants.add(globalAutoFillMatch);
     assert.deepEqual(await toggle(true), {ok: true});
@@ -98,42 +111,80 @@ test('autofill requires a permitted document, one account and an eligible form',
     assert.equal(watcherInjections, 1);
     assert.equal(await attempt({...sender, frameId: 1}), undefined);
     assert.equal(await attempt({...sender, tab: {id: 1, incognito: true}}), undefined);
-    assert.deepEqual(await attempt({...sender, url: 'https://example.test:8443/login'}), {filled: false});
+    assert.deepEqual(await attempt({...sender, url: 'https://example.test:8443/login'}), {});
     assert.deepEqual(nativeCalls, []);
 
     eligible = false;
-    assert.deepEqual(await attempt(), {filled: false});
+    assert.deepEqual(await attempt(), {});
     assert.deepEqual(nativeCalls, []);
     eligible = true;
-    accounts.push({...accounts[0], id: 'second'});
-    assert.deepEqual(await attempt(), {filled: false, waitForFocus: true});
+    accounts.push({...accounts[0], id: 'second', username: 'other-user'});
+    assert.deepEqual(await attempt(), {waitForFocus: true});
     assert.deepEqual(nativeCalls.map((request) => request.method), ['listAccounts']);
+    const {offer} = executions.at(-1)[2];
+    assert.deepEqual(offer.accounts, [
+      {id: 'first', title: 'Fixture', username: 'fixture-user'},
+      {id: 'second', title: 'Fixture', username: 'other-user'},
+    ]);
+    assert.deepEqual(await select(offer, 'missing'), {filled: false});
+    assert.deepEqual(await select(offer, 'second', {...sender, documentId: 'new-document'}), {filled: false});
+    assert.deepEqual(await select(offer, 'second', {...sender, url: secondHref}), {filled: false});
+    assert.deepEqual(nativeCalls.map((request) => request.method), ['listAccounts']);
+    assert.deepEqual(await select(offer, 'second'), {filled: true});
+    assert.equal(nativeCalls.at(-1).id, 'second');
+    assert.deepEqual(executions.at(-1)[2], {selection: offer.id});
+    assert.deepEqual(await select(offer, 'first'), {filled: false});
+    assert.equal(nativeCalls.filter((request) => request.method === 'getLogin').length, 1);
     accounts.pop();
     truncated = true;
-    assert.deepEqual(await attempt(), {filled: false, waitForFocus: true});
+    assert.deepEqual(await attempt(), {waitForFocus: true});
+    assert.equal(executions.at(-1)[2].offer.truncated, true);
     truncated = false;
 
-    assert.deepEqual(await attempt(), {filled: true});
+    assert.deepEqual(await attempt(), {waitForFocus: true});
+    const single = executions.at(-1)[2].offer;
+    assert.equal(single.accounts.length, 1);
+    selectionValid = false;
+    assert.deepEqual(await select(single, 'first'), {filled: false});
+    assert.equal(nativeCalls.at(-1).method, 'listAccounts');
+    selectionValid = true;
+    nativeCalls.length = 0;
+    assert.deepEqual(await attempt(), {waitForFocus: true});
+    const singleOffer = executions.at(-1)[2].offer;
+    assert.deepEqual(singleOffer.accounts, [{id: 'first', title: 'Fixture', username: 'fixture-user'}]);
+    assert.deepEqual(nativeCalls.map((request) => request.method), ['listAccounts']);
+    assert.equal(executions.at(-1)[1], null);
+    assert.deepEqual(await select(singleOffer, 'first'), {filled: true});
     assert.deepEqual(nativeCalls.at(-1), {
       version: 1, method: 'getLogin', token: undefined,
       origin: httpsOrigin(href), id: 'first', session: 'vault-session',
     });
-    assert.deepEqual(executions.at(-1), [href, {username: 'fixture-user', password: 'fixture password'}, true]);
+    assert.deepEqual(executions.at(-1), [
+      href, {username: 'fixture-user', password: 'fixture password'}, {selection: singleOffer.id},
+    ]);
     tab.url = secondHref;
     activated();
     await new Promise(setImmediate);
     assert.equal(watcherInjections, 2);
-    assert.deepEqual(await attempt({...sender, url: secondHref}), {filled: true});
+    assert.deepEqual(await attempt({...sender, url: secondHref}), {waitForFocus: true});
+    const secondOffer = executions.at(-1)[2].offer;
+    assert.equal(nativeCalls.at(-1).method, 'listAccounts');
+    assert.deepEqual(await select(secondOffer, 'first', {...sender, url: secondHref}), {filled: true});
     assert.equal(nativeCalls.at(-1).origin, 'https://second.test:8443');
 
     tab.url = 'https://second.test:443/login';
-    assert.deepEqual(await attempt({...sender, url: tab.url}), {filled: false, waitForFocus: true});
+    assert.deepEqual(await attempt({...sender, url: tab.url}), {waitForFocus: true});
     assert.equal(nativeCalls.at(-1).method, 'listAccounts');
     assert.equal(nativeCalls.at(-1).origin, 'https://second.test:443');
+    tab.url = href;
+    assert.deepEqual(await attempt(), {waitForFocus: true});
+    const revoked = executions.at(-1)[2].offer;
     await toggle(false);
     assert.equal(scripts.size, 0);
     assert.equal(grants.size, 0);
-    assert.deepEqual(await attempt(), {filled: false});
+    assert.deepEqual(await attempt(), {});
+    assert.deepEqual(await select(revoked, 'first'), {filled: false});
+    assert.equal(nativeCalls.at(-1).method, 'listAccounts');
 
     session.set(autoFillIntentKey, Date.now() + 60_000);
     grants.add(globalAutoFillMatch);

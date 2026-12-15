@@ -19,6 +19,10 @@
       <button id="auto-fill" type="button"></button>
       <button id="disable-site-auto-fill" type="button" data-message="disableSiteAutoFill" hidden></button>
     </div>
+    <div id="save-prompt-settings" class="row" hidden>
+      <label for="save-prompts" data-message="savePromptsLabel"></label>
+      <button id="save-prompts" type="button"></button>
+    </div>
     <form id="pair" hidden>
       <label for="pair-code" data-message="pairingCode"></label>
       <div class="row">
@@ -29,6 +33,20 @@
     <section id="logins" hidden aria-labelledby="site">
       <h2 id="site"></h2>
       <ul id="accounts"></ul>
+    </section>
+    <section id="save-login" hidden aria-labelledby="save-title">
+      <h2 id="save-title" data-message="saveLoginTitle"></h2>
+      <p id="save-hint"></p>
+      <form id="save-form">
+        <label for="save-entry-title" data-message="saveEntryTitle"></label>
+        <input id="save-entry-title" required maxlength="256" spellcheck="false">
+        <label for="save-username" data-message="saveUsername"></label>
+        <input id="save-username" required maxlength="256" autocomplete="off" spellcheck="false">
+        <label for="save-group" data-message="saveGroup"></label>
+        <select id="save-group" required></select>
+        <button type="submit" class="primary" data-message="saveLogin"></button>
+      </form>
+      <button id="discard-login" type="button" data-message="discardLogin"></button>
     </section>
     <details id="generator" hidden>
       <summary data-message="generator"></summary>
@@ -44,6 +62,7 @@
           <label><input type="checkbox" id="symbols" checked><span data-message="symbols"></span></label>
         </div>
         <button type="submit" class="primary" data-message="generateAndCopy"></button>
+        <button type="submit" id="generate-for-site" data-message="generateForSite" hidden></button>
       </form>
     </details>
     <p id="feedback" role="status" aria-live="polite" hidden></p>

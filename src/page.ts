@@ -1,10 +1,17 @@
+import type {AccountOffer, InlineAccountPicker} from './protocol.js';
+
+export type LoginCredentials = {username: string; password: string};
+export type FillAction = 'manual' | 'probe' |
+  {offer: AccountOffer} | {selection: string};
+export type FillResult = {ok: true} | {error: string};
+
 // Chromium serializes this function for execution in the isolated world. Keep
 // its helpers inside the function so it can run without access to this module.
 export function fillLogin(
   expectedHref: string,
-  credentials?: {username: string; password: string} | null,
-  automatic = false,
-): {ok: true} | {error: string} {
+  credentials?: LoginCredentials | null,
+  action: FillAction = 'manual',
+): FillResult {
   if (window.top !== window || location.href !== expectedHref || location.protocol !== 'https:') {
     return {error: 'pageChanged'};
   }
@@ -24,11 +31,16 @@ export function fillLogin(
       return false;
     }
   };
-  const acceptsLogin = (form: HTMLFormElement) => {
-    if (!sameOriginAction(form.getAttribute('action')) ||
-        form.method !== 'post') {
-      return false;
-    }
+  const submitMode = (form: HTMLFormElement, password: HTMLInputElement, username?: HTMLInputElement) => {
+    if (!sameOriginAction(form.getAttribute('action'))) return null;
+    const post = form.method === 'post';
+    // Angular's form directive handles the submit event. Unnamed controls
+    // also keep these credentials out of a native GET form submission.
+    const angular = !post && !form.hasAttribute('method') && !form.hasAttribute('action') &&
+      form.noValidate && form.matches('.ng-pristine, .ng-dirty') &&
+      password.hasAttribute('formcontrolname') && !password.name &&
+      (!username || (username.hasAttribute('formcontrolname') && !username.name));
+    if (!post && !angular) return null;
     // Form controls can be associated using a form attribute, including
     // submit controls that live outside the form subtree.
     const submitters = Array.from(document.querySelectorAll('button, input')).filter(
@@ -36,10 +48,13 @@ export function fillLogin(
         (element instanceof HTMLButtonElement || element instanceof HTMLInputElement) &&
         element.form === form && (element.type === 'submit' || element.type === 'image'),
     );
-    return submitters.every(
-      (button) => (!button.hasAttribute('formaction') || sameOriginAction(button.getAttribute('formaction'))) &&
-        (!button.hasAttribute('formmethod') || button.formMethod.toLowerCase() === 'post'),
+    const safeSubmitters = submitters.every(
+      (button) => post
+        ? (!button.hasAttribute('formaction') || sameOriginAction(button.getAttribute('formaction'))) &&
+          (!button.hasAttribute('formmethod') || button.formMethod.toLowerCase() === 'post')
+        : !button.hasAttribute('formaction') && !button.hasAttribute('formmethod'),
     );
+    return safeSubmitters ? (post ? 'post' : 'script') : null;
   };
 
   const inputs = Array.from(document.querySelectorAll('input'));
@@ -89,20 +104,42 @@ export function fillLogin(
     return [];
   };
 
-  if (form && !acceptsLogin(form)) return {error: 'unsafeForm'};
   // Form-associated inputs can be located outside the form element.
   const usernames = form ? usernameCandidates(document.documentElement) : standaloneUsernames();
   if (usernames.length > 1 || (!form && usernames.length !== 1)) {
     return {error: 'ambiguousForm'};
   }
   const [username] = usernames;
-  if (automatic && (document.visibilityState !== 'visible' || password.value || username?.value)) {
+  const mode = form ? submitMode(form, password, username) : null;
+  if (form && !mode) return {error: 'unsafeForm'};
+  if (action !== 'manual' && document.visibilityState !== 'visible') {
     return {error: 'autoFillSkipped'};
+  }
+  if (typeof action === 'object') {
+    const picker = (globalThis as typeof globalThis & {keestoneAccountPicker?: InlineAccountPicker})
+      .keestoneAccountPicker;
+    const fields = {password, username};
+    if ('offer' in action) {
+      if (!picker) return {error: 'autoFillSkipped'};
+      picker.offer(expectedHref, fields, action.offer);
+      return {ok: true};
+    }
+    if (!picker?.matches(expectedHref, fields, action.selection)) return {error: 'pageChanged'};
   }
   if (!credentials) return {ok: true};
 
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
   if (!setValue) return {error: 'ambiguousForm'};
+  if (form && mode === 'script') {
+    // Let framework handlers receive the event while keeping native
+    // navigation disabled, even if the framework's handler is absent.
+    const context = globalThis as typeof globalThis & {keestoneGuardedForms?: WeakSet<HTMLFormElement>};
+    const guarded = context.keestoneGuardedForms ??= new WeakSet();
+    if (!guarded.has(form)) {
+      form.addEventListener('submit', (event) => event.preventDefault(), true);
+      guarded.add(form);
+    }
+  }
   const fields: [HTMLInputElement, string][] = [[password, credentials.password]];
   if (username && credentials.username) fields.unshift([username, credentials.username]);
   for (const [input, value] of fields) setValue.call(input, value);

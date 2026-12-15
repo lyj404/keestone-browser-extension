@@ -31,13 +31,13 @@ header, main { padding: 14px 16px; }
 header { display: flex; align-items: center; gap: 10px; background: var(--panel); border-bottom: 1px solid var(--border); }
 h1 { font-size: 17px; margin: 0; flex: 1; }
 h2 { font-size: 14px; margin-block: 0 8px; overflow-wrap: anywhere; }
-#auto-fill-settings { margin-bottom: 12px; flex-wrap: wrap; }
+#auto-fill-settings, #save-prompt-settings { margin-bottom: 12px; flex-wrap: wrap; }
 #auto-fill-label { flex: 1; }
-#auto-fill[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+#auto-fill[aria-pressed="true"], #save-prompts[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 p { margin: 0 0 12px; color: var(--muted); }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-button, input { font: inherit; color: inherit; }
-button, input:not([type=checkbox]) { background: var(--panel); border: 1px solid var(--border); border-radius: 7px; padding: 6px 9px; }
+button, input, select { font: inherit; color: inherit; }
+button, input:not([type=checkbox]), select { background: var(--panel); border: 1px solid var(--border); border-radius: 7px; padding: 6px 9px; }
 button { cursor: pointer; white-space: nowrap; }
 button:disabled { opacity: .6; cursor: default; }
 button:hover:not(:disabled) { border-color: var(--accent); }
@@ -53,6 +53,9 @@ button:hover:not(:disabled) { border-color: var(--accent); }
 details { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
 summary { cursor: pointer; font-weight: 600; }
 #generate { display: grid; gap: 10px; margin-top: 8px; }
+#save-login { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+#save-form { display: grid; gap: 6px; margin-bottom: 8px; }
+#save-form input, #save-form select { width: 100%; }
 #length { width: 72px; }
 .options { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .options label { display: flex; align-items: center; gap: 6px; }

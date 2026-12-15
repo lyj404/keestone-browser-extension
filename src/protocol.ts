@@ -15,6 +15,23 @@ export interface Account {
   hasTotp: boolean;
 }
 
+export interface AccountOffer {
+  id: string;
+  accounts: Pick<Account, 'id' | 'title' | 'username'>[];
+  truncated: boolean;
+  expiresAt: number;
+}
+
+export interface LoginFields {
+  password: HTMLInputElement;
+  username?: HTMLInputElement;
+}
+
+export interface InlineAccountPicker {
+  offer(href: string, fields: LoginFields, offer: AccountOffer): void;
+  matches(href: string, fields: LoginFields, offerId: string): boolean;
+}
+
 export interface GeneratorOptions {
   length: number;
   uppercase: boolean;
@@ -23,10 +40,45 @@ export interface GeneratorOptions {
   symbols: boolean;
 }
 
+export interface SaveGroup {
+  id: string;
+  label: string;
+}
+
+export interface LoginDraft {
+  id: string;
+  username: string;
+  groups?: SaveGroup[];
+  error?: string;
+}
+
+export interface LoginSaveFields {
+  session: string;
+  groupId: string;
+  title: string;
+  username: string;
+}
+
+export interface PageSavePrompt {
+  id: string;
+  expiresAt: number;
+  title: string;
+  username: string;
+}
+
+export interface PageSaveGroups {
+  session: string;
+  groups: SaveGroup[];
+}
+
 export type PopupRequest =
   | {action: 'load'}
   | {action: 'pair'; code: string}
   | {action: 'generate'; options: GeneratorOptions}
+  | {action: 'generateForSite'; options: GeneratorOptions; target: SiteTarget; session: string}
+  | {action: 'setSavePrompts'; enabled: boolean}
+  | ({action: 'saveLogin'; target: SiteTarget; draftId: string} & LoginSaveFields)
+  | {action: 'discardLogin'; target: SiteTarget; draftId: string}
   | {action: 'setAutoFill'; enabled: boolean}
   | {action: 'fill' | 'totp'; target: SiteTarget; session: string; id: string};
 
@@ -38,11 +90,13 @@ export type LoadResult = {
   session?: string;
   accounts?: Account[];
   truncated?: boolean;
+  draft?: LoginDraft;
+  inlineSavePending?: boolean;
 };
 
 type Success = LoadResult | {ok: true} | {password: string} | {code: string; expiresAt: number};
 export type AutoFillMode = 'off' | 'sites' | 'global';
-export type PopupReply = (Success | Failure) & {autoFillMode?: AutoFillMode};
+export type PopupReply = (Success | Failure) & {autoFillMode?: AutoFillMode; savePrompts?: boolean};
 
 export function httpsOrigin(href: string): string | null {
   try {
@@ -60,6 +114,8 @@ export const autoFillPrefix = 'autofill-';
 export const globalAutoFillId = `${autoFillPrefix}global`;
 export const globalAutoFillMatch = 'https://*/*';
 export const autoFillIntentKey = 'globalAutoFillPermissionExpiresAt';
+export const savePromptsIntentKey = 'savePromptsPermissionExpiresAt';
+export const savePromptsId = 'save-prompts';
 
 // Recognize site grants created by earlier versions until global setup.
 export function legacyAutoFillSite(href: string) {

@@ -19,11 +19,23 @@ npm run build
 
 To update an unpacked installation, extract the new ZIP into the same extension directory and select **Reload** on the KeeStone card in `chrome://extensions`.
 
+## Generate and save a website login
+
+1. Unlock your KeeStone vault and open the extension on an HTTPS website. Under **Password generator**, select **Generate and copy for this site**.
+2. Paste the generated password on the site and finish signing in or registering. Return to the same site in the original tab and reopen the extension.
+3. Confirm or edit the title and username, choose a vault group, and select **Save to KeeStone**.
+
+The draft is available for 15 minutes and clears when you close the tab. If KeeStone locks during sign-in, unlock the same vault to resume. Saving requires a desktop app and extension that both support this feature.
+
+## Save after signing in
+
+Enable **Ask to save after signing in** in the extension and grant access to HTTPS sites. Unlock KeeStone and sign in as usual. When KeeStone recognizes the authenticated page, it opens a form with the title and username already filled in. Choose a group and save the entry directly from the form. This supports same-site navigation and JavaScript sign-in flows where the site exposes a recognizable signed-in interface, such as a sign-out control. Cross-site sign-ins and browser-restricted pages may be unavailable.
+
 ## Autofill
 
 Save an `https://` address in the entry's URL field. Separate multiple addresses with line breaks or semicolons. KeeStone matches the hostname and port of each address. Use the ASCII (Punycode) form for internationalized domains.
 
-Autofill works in top-level HTTPS pages with a sign-in form that submits a POST to the current site, or with a JavaScript login panel whose account field, password field, and sign-in control can be identified. KeeStone autofills empty fields when the vault is unlocked and exactly one saved account matches. If several accounts match, select one in the extension popup. Submit the form in the browser when ready.
+Autofill supports top-level HTTPS pages with a sign-in form that submits a POST to the current site, a recognized Angular form, or a JavaScript sign-in panel with identifiable fields and a sign-in control. Unlock the vault, then click the username or password field and choose a saved account from the dropdown. If Chrome's suggestions cover the dropdown, use the **KeeStone** button above the field. The dropdown appears even when only one account matches or the browser has already filled the password. Choosing a KeeStone account replaces the existing sign-in details. You can also use the arrow keys and Enter to choose an account, or Escape to close the dropdown. Submit the form in the browser when ready.
 
 Site-specific settings from older releases continue working until you enable global autofill. You can also turn off those site settings in the popup.
 
