@@ -34,8 +34,12 @@ async function native(method: string, params: Record<string, unknown> = {}): Pro
   await storageReady;
   const stored = (await chrome.storage.local.get(storageKey))[storageKey];
   const token = typeof stored === 'string' && tokenPattern.test(stored) ? stored : undefined;
+  return sendToHost({version: 1, method, token, ...params});
+}
+
+async function sendToHost(request: Record<string, unknown>): Promise<NativeResponse> {
   try {
-    const reply = await chrome.runtime.sendNativeMessage(hostName, {version: 1, method, token, ...params});
+    const reply = await chrome.runtime.sendNativeMessage(hostName, request);
     if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return {error: 'transportError'};
     return reply;
   } catch (error) {
@@ -524,6 +528,16 @@ async function handle(request: PopupRequest): Promise<PopupReply> {
     case 'load': {
       const [reply, mode, savePrompts] = await Promise.all([load(), autoFillMode(), savePromptsEnabled()]);
       return {...reply, autoFillMode: mode, savePrompts};
+    }
+    case 'launchDesktop': {
+      const reply = await sendToHost({version: 1, method: 'launchDesktop'});
+      if (reply.ok === true) return {ok: true};
+      // Older hosts relay the new method to the desktop instead of handling it.
+      if (reply.error === 'desktopUnavailable' || reply.error === 'unpaired' ||
+          reply.error === 'disabled' || reply.error === 'invalidRequest') {
+        return {error: 'launchNeedsUpdate'};
+      }
+      return failure(reply) ?? {error: 'transportError'};
     }
     case 'pair': {
       if (!tokenPattern.test(request.code)) return {error: 'invalidPairingCode'};

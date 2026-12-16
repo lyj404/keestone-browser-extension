@@ -73,6 +73,7 @@ export interface PageSaveGroups {
 
 export type PopupRequest =
   | {action: 'load'}
+  | {action: 'launchDesktop'}
   | {action: 'pair'; code: string}
   | {action: 'generate'; options: GeneratorOptions}
   | {action: 'generateForSite'; options: GeneratorOptions; target: SiteTarget; session: string}

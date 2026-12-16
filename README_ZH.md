@@ -6,7 +6,7 @@
 
 ## 构建和安装
 
-从 [GitHub Releases](https://github.com/lyj404/keestone-browser-extension/releases) 下载 `KeeStone-Browser-Extension-v*.zip` 并解压。也可以用 Node.js 20 或更新版本在仓库根目录运行以下命令，从源码构建。
+从 [GitHub 最新发布页](https://github.com/lyj404/keestone-browser-extension/releases/latest)下载 `KeeStone-Browser-Extension-v*.zip` 并解压。也可以用 Node.js 20 或更新版本在仓库根目录运行以下命令，从源码构建。
 
 ```text
 npm ci
@@ -18,6 +18,8 @@ npm run build
 3. 打开扩展弹窗，粘贴配对码并点击「配对」。在「为已保存的网站自动填充」旁点击「开启」，一次性授权扩展访问 HTTPS 网站。之后添加网址无需重新授权，也可以在同一位置关闭自动填充。
 
 更新时，将新版 ZIP 解压到原来的扩展目录，再到 `chrome://extensions` 点击 KeeStone 的「重新加载」。
+
+桌面端未连接时，可在扩展弹窗点击「启动 KeeStone」。此功能需要支持启动的原生宿主。请在桌面端解锁密码库，然后重新打开或刷新扩展弹窗。
 
 ## 生成并保存网站账号
 
@@ -53,4 +55,4 @@ npm test
 
 ## 发布
 
-更新 `manifest.json` 中的版本号，推送与其一致的 `v` 标签，例如 `v0.1.0`。GitHub Actions 会运行测试，并将浏览器扩展 ZIP 附到对应的 GitHub Release。手动运行「Package browser extension」也可以生成供检查的构建产物。
+更新 `manifest.json` 中的版本号，推送与其一致的 `v<版本号>` 标签。GitHub Actions 会运行测试，并将浏览器扩展 ZIP 附到对应的 GitHub Release。手动运行「Package browser extension」也可以生成供检查的构建产物。

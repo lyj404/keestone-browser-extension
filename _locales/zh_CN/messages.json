@@ -170,7 +170,22 @@
     "message": "请安装 KeeStone 浏览器连接程序，然后刷新。"
   },
   "desktopUnavailable": {
-    "message": "请启动 KeeStone 桌面应用，然后刷新。"
+    "message": "尚未连接 KeeStone 桌面应用。"
+  },
+  "launchDesktop": {
+    "message": "启动 KeeStone"
+  },
+  "launchingDesktop": {
+    "message": "正在启动 KeeStone…"
+  },
+  "desktopLaunchPending": {
+    "message": "仍在等待 KeeStone。应用打开后，请点击刷新或重新打开扩展弹窗。"
+  },
+  "desktopLaunchFailed": {
+    "message": "无法启动 KeeStone。请检查桌面应用是否安装正确，或手动打开。"
+  },
+  "launchNeedsUpdate": {
+    "message": "请更新 KeeStone 桌面应用和浏览器连接程序，再从此弹窗启动。"
   },
   "disabled": {
     "message": "请在 KeeStone 设置中启用浏览器集成。"

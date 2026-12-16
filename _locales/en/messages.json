@@ -170,7 +170,22 @@
     "message": "Install the KeeStone browser host, then refresh."
   },
   "desktopUnavailable": {
-    "message": "Start the KeeStone desktop app, then refresh."
+    "message": "The KeeStone desktop app is disconnected."
+  },
+  "launchDesktop": {
+    "message": "Start KeeStone"
+  },
+  "launchingDesktop": {
+    "message": "Starting KeeStone…"
+  },
+  "desktopLaunchPending": {
+    "message": "Still waiting for KeeStone. When it opens, click Refresh or reopen this popup."
+  },
+  "desktopLaunchFailed": {
+    "message": "Could not start KeeStone. Check your desktop installation or open KeeStone manually."
+  },
+  "launchNeedsUpdate": {
+    "message": "Update the KeeStone desktop app and its browser host to start KeeStone from this popup."
   },
   "disabled": {
     "message": "Enable Browser integration in KeeStone settings."

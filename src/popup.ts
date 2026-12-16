@@ -7,6 +7,7 @@ const text = (key: string, substitutions?: string | string[]) =>
   chrome.i18n.getMessage(key, substitutions);
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const status = element<HTMLParagraphElement>('status');
+const launchDesktop = element<HTMLButtonElement>('launch-desktop');
 const feedback = element<HTMLParagraphElement>('feedback');
 const pair = element<HTMLFormElement>('pair');
 const logins = element<HTMLElement>('logins');
@@ -190,11 +191,36 @@ function actionButton(key: string, action: () => Promise<void>) {
 }
 
 async function refresh() {
-  const reply = await send({action: 'load'});
+  showLoad(await send({action: 'load'}));
+}
+
+function showLoad(reply: PopupReply) {
+  launchDesktop.hidden = !('error' in reply && reply.error === 'desktopUnavailable');
   showAutoFill(reply.autoFillMode);
   showSavePrompts(reply.savePrompts);
   if ('error' in reply) showLoadError(reply.error);
   else if ('status' in reply) showVault(reply);
+}
+
+async function startDesktop() {
+  showFeedback(text('launchingDesktop'));
+  const result = await send({action: 'launchDesktop'});
+  if ('error' in result) {
+    showFeedback(errorText(result.error));
+    return;
+  }
+
+  const deadline = Date.now() + 8_000;
+  do {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const reply = await send({action: 'load'});
+    if (!('error' in reply) || reply.error !== 'desktopUnavailable') {
+      showFeedback('');
+      showLoad(reply);
+      return;
+    }
+  } while (Date.now() < deadline);
+  showFeedback(text('desktopLaunchPending'));
 }
 
 async function showActionError(error: string) {
@@ -238,6 +264,7 @@ for (const node of document.querySelectorAll<HTMLElement>('[data-message]')) {
   node.textContent = text(node.dataset.message!);
 }
 element('refresh').addEventListener('click', () => void run(refresh));
+launchDesktop.addEventListener('click', () => void run(startDesktop));
 disableSiteAutoFill.addEventListener('click', () => void run(() => setAutoFill(false)));
 pair.addEventListener('submit', (event) => {
   event.preventDefault();

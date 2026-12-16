@@ -6,7 +6,7 @@ Connect Chrome or Chromium to a running KeeStone desktop app on Windows, Linux, 
 
 ## Installation
 
-Download `KeeStone-Browser-Extension-v*.zip` from [GitHub Releases](https://github.com/lyj404/keestone-browser-extension/releases) and extract it. To build from source, run the following commands at the extension repository root with Node.js 20 or later.
+Download `KeeStone-Browser-Extension-v*.zip` from the [latest GitHub release](https://github.com/lyj404/keestone-browser-extension/releases/latest) and extract it. To build from source, run the following commands at the extension repository root with Node.js 20 or later.
 
 ```sh
 npm ci
@@ -18,6 +18,8 @@ npm run build
 3. Open the extension popup, paste the code, and select **Pair**. To use autofill, turn on **Autofill for saved sites** and grant access to HTTPS sites once. New saved sites use the same setting.
 
 To update an unpacked installation, extract the new ZIP into the same extension directory and select **Reload** on the KeeStone card in `chrome://extensions`.
+
+When the desktop app is disconnected, select **Start KeeStone** in the popup. This requires a native host version that supports launching KeeStone. Unlock your vault in the desktop app, then reopen or refresh the popup.
 
 ## Generate and save a website login
 
@@ -51,4 +53,4 @@ npm test
 
 The public key in `manifest.json` determines the extension ID. If the key changes for distribution, update `extension-id.txt` here and the corresponding file in the KeeStone native host directory.
 
-To publish a ZIP on GitHub, update the version in `manifest.json` and push the matching version tag, such as `v0.1.0`. GitHub Actions runs the tests and attaches the ZIP to the GitHub Release. Run **Package browser extension** manually to generate a workflow artifact for testing.
+To publish a ZIP on GitHub, update the version in `manifest.json` and push the matching `v<version>` tag. GitHub Actions runs the tests and attaches the ZIP to the GitHub Release. Run **Package browser extension** manually to generate a workflow artifact for testing.
