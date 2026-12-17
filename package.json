@@ -1,7 +1,7 @@
 {
   "name": "keestone-browser-extension",
   "private": true,
-  "version": "0.2.2",
+  "version": "0.2.3",
   "type": "module",
   "scripts": {
     "build": "tsc && node scripts/assemble.mjs",
