@@ -297,8 +297,8 @@
       if (!observer) {
         observer = new MutationObserver(checkOutcome);
         observer.observe(document.documentElement, {
-          subtree: true, childList: true, attributes: true,
-          attributeFilter: ['class', 'hidden', 'aria-hidden', 'aria-label', 'href', 'style', 'type'],
+          subtree: true, childList: true, attributes: true, characterData: true,
+          attributeFilter: ['class', 'hidden', 'aria-hidden', 'aria-label', 'href', 'style', 'type', 'data-authenticated'],
         });
       }
       checkOutcome();

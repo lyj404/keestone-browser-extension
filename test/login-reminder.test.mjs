@@ -13,6 +13,7 @@ test('a generic login prompts only when signed-in UI appears after submission', 
   let passwordVisible = true;
   let signedIn = false;
   let pageChanged;
+  let observerOptions;
   class Input {
     constructor(type, autocomplete, value) {
       Object.assign(this, {type, autocomplete, value, name: '', id: '', placeholder: ''});
@@ -42,7 +43,7 @@ test('a generic login prompts only when signed-in UI appears after submission', 
     },
     MutationObserver: class {
       constructor(callback) { pageChanged = callback; }
-      observe() {}
+      observe(_, options) { observerOptions = options; }
       disconnect() {}
     },
     setTimeout: (fn, delay) => { timers.set(++tick, {fn, delay}); return tick; },
@@ -69,6 +70,8 @@ test('a generic login prompts only when signed-in UI appears after submission', 
   });
   const confirmTimer = () => [...timers.values()].find(({delay}) => delay === 400);
   assert.equal(confirmTimer(), undefined);
+  assert.ok(observerOptions.attributeFilter.includes('data-authenticated'));
+  assert.equal(observerOptions.characterData, true);
   passwordVisible = false;
   location.pathname = '/error';
   pageChanged();
