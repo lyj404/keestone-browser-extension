@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {autoFillIntentKey, globalAutoFillId, globalAutoFillMatch, httpsOrigin, legacyAutoFillSite} from '../dist/js/protocol.js';
+import {autoFillIntentKey, globalAutoFillId, globalAutoFillMatch, httpsOrigin, legacyAutoFillSite, savePromptsId} from '../dist/js/protocol.js';
 
-test('autofill scopes account choices to a permitted document and fetches only the selected login', async () => {
+test('autofill scopes account choices to a permitted document and fetches only the selected login', async (t) => {
   const id = 'fixture-extension';
   const popup = `chrome-extension://${id}/popup.html`;
   const href = 'https://example.test/login';
@@ -15,9 +15,12 @@ test('autofill scopes account choices to a permitted document and fetches only t
   const grants = new Set([legacy.match]);
   const nativeCalls = [];
   const executions = [];
+  const local = {};
   const session = new Map();
   let listener;
+  let installed;
   let permissionAdded;
+  let permissionRemoved;
   let activated;
   let watcherInjections = 0;
   let eligible = true;
@@ -29,6 +32,7 @@ test('autofill scopes account choices to a permitted document and fetches only t
     runtime: {
       id,
       getURL: () => popup,
+      onInstalled: {addListener: (callback) => installed = callback},
       onMessage: {addListener: (callback) => listener = callback},
       sendNativeMessage: async (_, request) => {
         nativeCalls.push(request);
@@ -42,14 +46,19 @@ test('autofill scopes account choices to a permitted document and fetches only t
       },
     },
     storage: {
-      local: {setAccessLevel: async () => {}, get: async () => ({})},
+      local: {
+        setAccessLevel: async () => {},
+        get: async () => ({...local}),
+        set: async (values) => Object.assign(local, values),
+      },
       session: {
-        get: async (key) => ({[key]: session.get(key)}),
+        get: async (key) => key === null ? Object.fromEntries(session) : {[key]: session.get(key)},
         remove: async (key) => session.delete(key),
       },
     },
     tabs: {
       query: async () => [tab],
+      sendMessage: async () => {},
       onActivated: {addListener: (callback) => activated = callback},
       onRemoved: {addListener: () => {}},
     },
@@ -60,7 +69,7 @@ test('autofill scopes account choices to a permitted document and fetches only t
       getAll: async () => ({origins: [...grants]}),
       remove: async ({origins}) => origins.forEach((origin) => grants.delete(origin)),
       onAdded: {addListener: (callback) => permissionAdded = callback},
-      onRemoved: {addListener: () => {}},
+      onRemoved: {addListener: (callback) => permissionRemoved = callback},
     },
     scripting: {
       getRegisteredContentScripts: async ({ids} = {}) =>
@@ -192,6 +201,46 @@ test('autofill scopes account choices to a permitted document and fetches only t
     await new Promise(setImmediate);
     assert.equal(scripts.has(globalAutoFillId), true);
     assert.equal(session.has(autoFillIntentKey), false);
+
+    await t.test('reload restores both site features independently and respects revocation', async () => {
+      const toggleSaving = (enabled) => fromPopup({action: 'setSavePrompts', enabled});
+      const load = () => fromPopup({action: 'load'});
+      let update = 0;
+      async function reload({clearScripts = true} = {}) {
+        if (clearScripts) scripts.clear();
+        session.clear();
+        await import(`../dist/js/background.js?update=${++update}`);
+        installed({reason: 'update'});
+        return load();
+      }
+
+      assert.deepEqual(await toggleSaving(true), {ok: true});
+      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'global', savePrompts: true});
+      assert.deepEqual([...scripts.keys()], [globalAutoFillId, savePromptsId]);
+
+      assert.deepEqual(await toggleSaving(false), {ok: true});
+      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'global', savePrompts: false});
+      assert.deepEqual([...scripts.keys()], [globalAutoFillId]);
+
+      assert.deepEqual(await toggleSaving(true), {ok: true});
+      assert.deepEqual(await toggle(false), {ok: true});
+      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'off', savePrompts: true});
+      assert.deepEqual([...scripts.keys()], [savePromptsId]);
+
+      for (const key of Object.keys(local)) delete local[key];
+      await reload({clearScripts: false});
+      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'off', savePrompts: true});
+
+      grants.delete(globalAutoFillMatch);
+      permissionRemoved({origins: [globalAutoFillMatch]});
+      assert.deepEqual(await load(), {status: 'locked', autoFillMode: 'off', savePrompts: false});
+      grants.add(globalAutoFillMatch);
+      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'off', savePrompts: false});
+
+      for (const key of Object.keys(local)) delete local[key];
+      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'off', savePrompts: false});
+      assert.equal(scripts.size, 0);
+    });
   } finally {
     delete globalThis.chrome;
   }

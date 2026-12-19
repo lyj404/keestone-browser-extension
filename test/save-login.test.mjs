@@ -25,6 +25,7 @@ test('generated and page login drafts save only from their tab and vault after c
     runtime: {
       id,
       getURL: () => popup,
+      onInstalled: event,
       onMessage: {addListener: (callback) => listen = callback},
       sendNativeMessage: async (_, request) => {
         nativeCalls.push(request);
@@ -43,7 +44,7 @@ test('generated and page login drafts save only from their tab and vault after c
       },
     },
     storage: {
-      local: {setAccessLevel: async () => {}, get: async () => ({})},
+      local: {setAccessLevel: async () => {}, get: async () => ({}), set: async () => {}},
       session: {
         get: async (key) => key === null ? Object.fromEntries(storage) : {[key]: storage.get(key)},
         set: async (values) => Object.entries(values).forEach(([key, value]) => storage.set(key, value)),

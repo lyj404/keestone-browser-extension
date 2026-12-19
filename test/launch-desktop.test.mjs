@@ -13,17 +13,19 @@ test('only the popup can ask the host to start KeeStone, without a pairing token
     runtime: {
       id,
       getURL: () => url,
+      onInstalled: event,
       onMessage: {addListener: (callback) => listen = callback},
       sendNativeMessage: async (host, request) => {
         calls.push({host, request});
         return reply;
       },
     },
-    storage: {local: {setAccessLevel: async () => {}}},
+    storage: {local: {setAccessLevel: async () => {}, get: async () => ({}), set: async () => {}}},
+    scripting: {getRegisteredContentScripts: async () => []},
     alarms: {onAlarm: event},
     tabs: {onRemoved: event, onActivated: event},
     windows: {onFocusChanged: event},
-    permissions: {onAdded: event, onRemoved: event},
+    permissions: {contains: async () => false, onAdded: event, onRemoved: event},
   };
 
   try {

@@ -8,6 +8,11 @@ import {
 } from './protocol.js';
 
 const storageKey = 'connectionToken';
+const autoFillEnabledKey = 'globalAutoFillEnabled';
+const savePromptsEnabledKey = 'savePromptsEnabled';
+const siteScriptDefaults = {matches: [globalAutoFillMatch], runAt: 'document_idle' as const, persistAcrossSessions: true};
+const autoFillScript = {...siteScriptDefaults, id: globalAutoFillId, js: ['js/autofill.js']};
+const savePromptsScript = {...siteScriptDefaults, id: savePromptsId, js: ['js/save-prompts.js']};
 const storageReady = chrome.storage.local.setAccessLevel({accessLevel: 'TRUSTED_CONTEXTS'});
 const popupUrl = chrome.runtime.getURL('popup.html');
 const autoFillsInProgress = new Set<string>();
@@ -18,7 +23,7 @@ const draftLifetime = 15 * 60_000;
 const pendingLoginPrefix = 'pending-login-';
 const pendingLoginLifetime = 2 * 60_000;
 const draftOperations = new Map<string, Promise<unknown>>();
-let autoFillSettings = Promise.resolve();
+let autoFillSettings = restoreSiteFeatures().catch(() => {});
 
 type NativeResponse = Record<string, unknown>;
 type Draft = LoginCredentials & {
@@ -386,6 +391,24 @@ async function watchCurrentTab(file = 'js/autofill.js') {
   }
 }
 
+async function restoreSiteFeatures() {
+  await storageReady;
+  const [settings, scripts, permitted] = await Promise.all([
+    chrome.storage.local.get([autoFillEnabledKey, savePromptsEnabledKey]),
+    chrome.scripting.getRegisteredContentScripts(),
+    chrome.permissions.contains({origins: [globalAutoFillMatch]}),
+  ]);
+  for (const [key, script] of [[autoFillEnabledKey, autoFillScript], [savePromptsEnabledKey, savePromptsScript]] as const) {
+    const registered = scripts.some(({id}) => id === script.id);
+    const saved = settings[key];
+    // Older versions used the script registration itself as the setting.
+    const enabled = permitted && (typeof saved === 'boolean' ? saved : registered);
+    if (saved !== enabled) await chrome.storage.local.set({[key]: enabled});
+    if (enabled && !registered) await chrome.scripting.registerContentScripts([script]);
+    if (!enabled && registered) await chrome.scripting.unregisterContentScripts({ids: [script.id]});
+  }
+}
+
 async function updateAutoFill(enabled: boolean): Promise<PopupReply> {
   const scripts = (await chrome.scripting.getRegisteredContentScripts())
     .filter((script) => script.id.startsWith(autoFillPrefix));
@@ -393,19 +416,15 @@ async function updateAutoFill(enabled: boolean): Promise<PopupReply> {
     if (!await chrome.permissions.contains({origins: [globalAutoFillMatch]})) {
       return {error: 'autoFillPermissionDenied'};
     }
+    await chrome.storage.local.set({[autoFillEnabledKey]: true});
     if (!scripts.some((script) => script.id === globalAutoFillId)) {
-      await chrome.scripting.registerContentScripts([{
-        id: globalAutoFillId,
-        matches: [globalAutoFillMatch],
-        js: ['js/autofill.js'],
-        runAt: 'document_idle',
-        persistAcrossSessions: true,
-      }]);
+      await chrome.scripting.registerContentScripts([autoFillScript]);
     }
     const retired = scripts.filter((script) => script.id !== globalAutoFillId).map((script) => script.id);
     if (retired.length) await chrome.scripting.unregisterContentScripts({ids: retired});
     await watchCurrentTab();
   } else {
+    await chrome.storage.local.set({[autoFillEnabledKey]: false});
     accountOffers.clear();
     if (scripts.length) await chrome.scripting.unregisterContentScripts({ids: scripts.map((script) => script.id)});
     const grants = (await chrome.permissions.getAll()).origins?.filter((origin) => origin.startsWith('https://'));
@@ -442,14 +461,13 @@ function setSavePrompts(enabled: boolean): Promise<PopupReply> {
       if (!await chrome.permissions.contains({origins: [globalAutoFillMatch]})) {
         return {error: 'savePromptsPermissionDenied'};
       }
+      await chrome.storage.local.set({[savePromptsEnabledKey]: true});
       if (!scripts.length) {
-        await chrome.scripting.registerContentScripts([{
-          id: savePromptsId, matches: [globalAutoFillMatch], js: ['js/save-prompts.js'],
-          runAt: 'document_idle', persistAcrossSessions: true,
-        }]);
+        await chrome.scripting.registerContentScripts([savePromptsScript]);
       }
       await watchCurrentTab('js/save-prompts.js');
     } else {
+      await chrome.storage.local.set({[savePromptsEnabledKey]: false});
       if (scripts.length) await chrome.scripting.unregisterContentScripts({ids: [savePromptsId]});
       await clearPendingLogins();
       if (await autoFillMode() === 'off') {
@@ -526,6 +544,7 @@ async function load(): Promise<PopupReply> {
 async function handle(request: PopupRequest): Promise<PopupReply> {
   switch (request.action) {
     case 'load': {
+      await autoFillSettings;
       const [reply, mode, savePrompts] = await Promise.all([load(), autoFillMode(), savePromptsEnabled()]);
       return {...reply, autoFillMode: mode, savePrompts};
     }
@@ -651,12 +670,14 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // Pages that were already open when global autofill was enabled are not
 // covered by the dynamic registration until they next navigate.
 function watchLoadedTab() {
-  void Promise.all([autoFillMode(), savePromptsEnabled()]).then(async ([mode, saving]) => {
+  void autoFillSettings.then(async () => {
+    const [mode, saving] = await Promise.all([autoFillMode(), savePromptsEnabled()]);
     if (mode === 'global') await watchCurrentTab();
     if (saving) await watchCurrentTab('js/save-prompts.js');
   }).catch(() => {});
 }
 
+chrome.runtime.onInstalled.addListener(watchLoadedTab);
 chrome.tabs.onActivated.addListener(watchLoadedTab);
 chrome.windows.onFocusChanged.addListener((windowId) => {
   if (windowId !== chrome.windows.WINDOW_ID_NONE) watchLoadedTab();
@@ -678,6 +699,9 @@ chrome.permissions.onAdded.addListener(({origins}) => {
 
 chrome.permissions.onRemoved.addListener(() => {
   autoFillSettings = autoFillSettings.then(async () => {
+    if (!await chrome.permissions.contains({origins: [globalAutoFillMatch]})) {
+      await chrome.storage.local.set({[autoFillEnabledKey]: false, [savePromptsEnabledKey]: false});
+    }
     const scripts = await chrome.scripting.getRegisteredContentScripts();
     for (const script of scripts) {
       if ((script.id.startsWith(autoFillPrefix) || script.id === savePromptsId) && script.matches &&
