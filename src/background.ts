@@ -2,7 +2,8 @@ import {watchGeneratedLogin} from './login-capture.js';
 import {fillLogin, type FillAction, type FillResult, type LoginCredentials} from './page.js';
 import {
   autoFillIntentKey, autoFillPrefix, globalAutoFillId, globalAutoFillMatch,
-  hostName, httpsOrigin, legacyAutoFillSite, savePromptsId, savePromptsIntentKey, tokenPattern,
+  hostName, httpSavePromptsId, httpSavePromptsMatch, httpsOrigin, legacyAutoFillSite,
+  savePromptsId, savePromptsIntentKey, tokenPattern, webOrigin,
   type Account, type AccountOffer, type AutoFillMode, type Failure, type LoginDraft, type LoginSaveFields,
   type PageSaveGroups, type PageSavePrompt, type PopupReply, type PopupRequest, type SaveGroup, type SiteTarget,
 } from './protocol.js';
@@ -13,6 +14,9 @@ const savePromptsEnabledKey = 'savePromptsEnabled';
 const siteScriptDefaults = {matches: [globalAutoFillMatch], runAt: 'document_idle' as const, persistAcrossSessions: true};
 const autoFillScript = {...siteScriptDefaults, id: globalAutoFillId, js: ['js/autofill.js']};
 const savePromptsScript = {...siteScriptDefaults, id: savePromptsId, js: ['js/save-prompts.js']};
+const httpSavePromptsScript = {...savePromptsScript, id: httpSavePromptsId, matches: [httpSavePromptsMatch]};
+const saveScriptIds = [savePromptsId, httpSavePromptsId];
+const saveBlockedPrefix = 'save-blocked:';
 const storageReady = chrome.storage.local.setAccessLevel({accessLevel: 'TRUSTED_CONTEXTS'});
 const popupUrl = chrome.runtime.getURL('popup.html');
 const autoFillsInProgress = new Set<string>();
@@ -68,7 +72,7 @@ async function captureTarget(): Promise<SiteTarget | Failure> {
   const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
   if (tab?.id === undefined || !tab.url || tab.pendingUrl) return {error: 'unsupportedSite'};
   try {
-    const origin = httpsOrigin(tab.url);
+    const origin = webOrigin(tab.url);
     if (!origin) return {error: 'unsupportedSite'};
     const [probe] = await chrome.scripting.executeScript({
       target: {tabId: tab.id, frameIds: [0]},
@@ -83,7 +87,7 @@ async function captureTarget(): Promise<SiteTarget | Failure> {
 
 async function isActive(target: SiteTarget): Promise<boolean> {
   const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
-  return tab?.id === target.tabId && !tab.pendingUrl && tab.url === target.href && httpsOrigin(tab.url) === target.origin;
+  return tab?.id === target.tabId && !tab.pendingUrl && tab.url === target.href && webOrigin(tab.url) === target.origin;
 }
 
 async function isCurrentDocument(target: SiteTarget): Promise<boolean> {
@@ -94,7 +98,7 @@ async function isCurrentDocument(target: SiteTarget): Promise<boolean> {
 
 async function isActiveLoginDocument(target: SiteTarget): Promise<boolean> {
   const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
-  if (tab?.id !== target.tabId || tab.pendingUrl || !tab.url || httpsOrigin(tab.url) !== target.origin) return false;
+  if (tab?.id !== target.tabId || tab.pendingUrl || !tab.url || webOrigin(tab.url) !== target.origin) return false;
   try {
     const [probe] = await chrome.scripting.executeScript({
       target: {tabId: target.tabId, frameIds: [0]},
@@ -102,7 +106,7 @@ async function isActiveLoginDocument(target: SiteTarget): Promise<boolean> {
     });
     // SPA routing can leave the sender's URL at the original login path.
     return probe?.frameId === 0 && probe.documentId === target.documentId &&
-      typeof probe.result === 'string' && httpsOrigin(probe.result) === target.origin;
+      typeof probe.result === 'string' && webOrigin(probe.result) === target.origin;
   } catch {
     return false;
   }
@@ -113,6 +117,7 @@ async function runFill(
   login?: LoginCredentials,
   action: FillAction = 'manual',
 ): Promise<FillResult> {
+  if (httpsOrigin(target.href) !== target.origin) return {error: 'unsupportedSite'};
   if (!await isActive(target)) return {error: 'pageChanged'};
   try {
     const [execution] = await chrome.scripting.executeScript({
@@ -204,6 +209,7 @@ async function draftFor(
 ): Promise<{draft?: LoginDraft; inlineSavePending?: boolean}> {
   const draft = await readDraft(draftPrefix + target.tabId);
   if (draft?.origin !== target.origin) return {};
+  if (draft.inline && !await canPromptForLogin(target.origin)) return {};
   if (draft.inline && draft.documentId === target.documentId) return {inlineSavePending: true};
   const {id, username} = draft;
   const groups = await groupsForDraft(draft, session, vaultId);
@@ -257,7 +263,7 @@ async function handleLoginReminder(
   const {tab, frameId, documentId, url} = sender;
   if (frameId !== 0 || tab?.id === undefined || tab.incognito || !documentId || !url ||
       (sender.documentLifecycle && sender.documentLifecycle !== 'active')) return;
-  const origin = httpsOrigin(url);
+  const origin = webOrigin(url);
   if (!origin) return;
   const tabId = tab.id;
   const key = draftPrefix + tabId;
@@ -266,17 +272,17 @@ async function handleLoginReminder(
     const existing = await readDraft(key);
     if (request.action === 'pageLoginSubmitted') {
       const {username, password} = request;
-      if (existing?.origin === origin || !await savePromptsEnabled() ||
+      if (existing?.origin === origin || !await canPromptForLogin(origin) ||
           typeof username !== 'string' || !username.trim() || username.length > 256 ||
           typeof password !== 'string' || !password || password.length > 1024) return;
       await removeDraft(pendingKey);
       const matches = await accountsFor({tabId, documentId, origin, href: url});
-      if ('error' in matches || !matches.vaultId || !await savePromptsEnabled()) return;
+      if ('error' in matches || !matches.vaultId || !await canPromptForLogin(origin)) return;
       await writeDraft(pendingKey, {
         id: crypto.randomUUID(), documentId, origin, vaultId: matches.vaultId,
         expiresAt: Date.now() + pendingLoginLifetime, username, password,
       });
-      if (!await savePromptsEnabled()) {
+      if (!await canPromptForLogin(origin)) {
         await removeDraft(pendingKey);
         return;
       }
@@ -285,25 +291,41 @@ async function handleLoginReminder(
       return;
     }
     if (request.action === 'pendingPageLogin' || request.action === 'confirmedPageLogin') {
-      if (!await savePromptsEnabled()) return;
+      if (!await canPromptForLogin(origin)) return;
       const pending = await readDraft(pendingKey);
       if (!pending || pending.origin !== origin) return;
       if (request.action === 'pendingPageLogin') return {id: pending.id, expiresAt: pending.expiresAt};
       if (pending.id !== request.id) return;
       await removeDraft(pendingKey);
       if (existing?.origin === origin) return;
+      const check = await native('checkSavedLogin', {
+        origin, vaultId: pending.vaultId, username: pending.username, password: pending.password,
+      });
+      // Older desktop builds do not support checking a submitted login.
+      if (check.saved !== false && check.error !== 'invalidRequest') return;
+      if (!await canPromptForLogin(origin)) return;
+      if (pending.expiresAt <= Date.now()) return;
       const expiresAt = Date.now() + draftLifetime;
       await writeDraft(key, {...pending, documentId, expiresAt, inline: true});
+      if (!await canPromptForLogin(origin)) {
+        await removeDraft(key);
+        return;
+      }
       const prompt: PageSavePrompt = {id: pending.id, expiresAt, title: new URL(url).hostname, username: pending.username};
       return {ok: true, prompt};
     }
     if (existing?.id !== request.id || !existing.inline ||
         existing.documentId !== documentId || existing.origin !== origin) return {error: 'draftUnavailable'};
-    if (request.action === 'dismissLoginSave') {
+    const target = {tabId, documentId, origin, href: url};
+    if (request.action === 'dismissLoginSave' || request.action === 'neverSavePageLogin') {
+      if (request.action === 'neverSavePageLogin') {
+        if (!await isActiveLoginDocument(target)) return {error: 'pageChanged'};
+        await setSiteSaveBlocked(origin, true);
+      }
       await removeDraft(key);
       return {ok: true};
     }
-    const target = {tabId, documentId, origin, href: url};
+    if (!await canPromptForLogin(origin)) return {error: 'draftUnavailable'};
     if (request.action === 'pageSaveGroups') {
       const matches = await accountsFor(target);
       if ('error' in matches) return matches;
@@ -327,6 +349,7 @@ async function updateDraft(request: Extract<PopupRequest, {action: 'saveLogin' |
     const draft = await readDraft(key);
     if (draft?.id !== draftId || draft.origin !== target.origin) return {error: 'draftUnavailable'};
     if (request.action === 'saveLogin') {
+      if (draft.inline && !await canPromptForLogin(target.origin)) return {error: 'draftUnavailable'};
       const result = await persistLogin(draft, request);
       if ('error' in result) return result;
     }
@@ -341,7 +364,7 @@ async function captureGeneratedLogin(
 ) {
   const {tab, frameId, documentId, url} = sender;
   if (frameId !== 0 || tab?.id === undefined || tab.incognito || !documentId || !url) return;
-  const origin = httpsOrigin(url);
+  const origin = webOrigin(url);
   const {username} = request;
   if (!origin || typeof username !== 'string' || !username.trim() || username.length > 256) return;
   const key = draftPrefix + tab.id;
@@ -378,6 +401,7 @@ async function autoFillMode(): Promise<AutoFillMode> {
 async function watchCurrentTab(file = 'js/autofill.js') {
   const target = await captureTarget();
   if ('error' in target) return;
+  if (file === 'js/save-prompts.js' ? !await canPromptForLogin(target.origin) : !httpsOrigin(target.href)) return;
   try {
     await chrome.scripting.executeScript({
       target: {tabId: target.tabId, documentIds: [target.documentId]},
@@ -406,6 +430,7 @@ async function restoreSiteFeatures() {
     if (saved !== enabled) await chrome.storage.local.set({[key]: enabled});
     if (enabled && !registered) await chrome.scripting.registerContentScripts([script]);
     if (!enabled && registered) await chrome.scripting.unregisterContentScripts({ids: [script.id]});
+    if (script.id === savePromptsId) await syncHttpSaveScript(enabled, scripts);
   }
 }
 
@@ -440,36 +465,85 @@ function setAutoFill(enabled: boolean): Promise<PopupReply> {
   return setting;
 }
 
-async function savePromptsEnabled() {
-  return (await chrome.scripting.getRegisteredContentScripts({ids: [savePromptsId]})).length > 0 &&
-    await chrome.permissions.contains({origins: [globalAutoFillMatch]});
+async function savePromptsEnabled(origin = 'https://') {
+  const ids = origin.startsWith('http://') ? saveScriptIds : [savePromptsId];
+  const origins = ids.length === 2 ? [globalAutoFillMatch, httpSavePromptsMatch] : [globalAutoFillMatch];
+  const scripts = await chrome.scripting.getRegisteredContentScripts({ids});
+  return ids.every((id) => scripts.some((script) => script.id === id)) &&
+    await chrome.permissions.contains({origins});
 }
 
-async function clearPendingLogins() {
+async function syncHttpSaveScript(enabled: boolean, scripts: chrome.scripting.RegisteredContentScript[]) {
+  const registered = scripts.some(({id}) => id === httpSavePromptsId);
+  const allowed = enabled && await chrome.permissions.contains({origins: [httpSavePromptsMatch]});
+  if (allowed && !registered) await chrome.scripting.registerContentScripts([httpSavePromptsScript]);
+  if (!allowed && registered) await chrome.scripting.unregisterContentScripts({ids: [httpSavePromptsId]});
+}
+
+async function isSiteSaveBlocked(origin: string) {
+  const key = saveBlockedPrefix + origin;
+  return (await chrome.storage.local.get(key))[key] === true;
+}
+
+async function canPromptForLogin(origin: string) {
+  return await savePromptsEnabled(origin) && !await isSiteSaveBlocked(origin);
+}
+
+async function currentWebOrigin() {
+  const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
+  return tab?.url && !tab.pendingUrl && !tab.incognito ? webOrigin(tab.url) : null;
+}
+
+async function setSiteSaveBlocked(origin: string, blocked: boolean) {
+  const key = saveBlockedPrefix + origin;
+  if (blocked) {
+    await chrome.storage.local.set({[key]: true});
+    void clearPendingLogins(origin).catch(() => {});
+  } else {
+    await chrome.storage.local.remove(key);
+    await watchCurrentTab('js/save-prompts.js');
+  }
+  return {ok: true} as const;
+}
+
+async function clearPendingLogins(scope?: string) {
+  const inScope = (origin: string | null) => !scope || origin === scope ||
+    (scope === 'http://' && origin?.startsWith(scope));
   const values = await chrome.storage.session.get(null);
-  await Promise.all(Object.keys(values).filter((key) => key.startsWith(pendingLoginPrefix))
-    .map((key) => removeDraft(key)));
+  await Promise.all(Object.entries(values).map(async ([key, value]) => {
+    const draft = value as Draft | undefined;
+    if (!draft || !inScope(draft.origin)) return;
+    const pending = key.startsWith(pendingLoginPrefix);
+    if (!pending && !(key.startsWith(draftPrefix) && draft.inline)) return;
+    const lockKey = pending ? draftPrefix + key.slice(pendingLoginPrefix.length) : key;
+    await withDraft(lockKey, async () => {
+      const current = (await chrome.storage.session.get(key))[key] as Draft | undefined;
+      if (current?.id === draft.id) await removeDraft(key);
+    });
+  }));
   const tabs = await chrome.tabs.query({});
-  await Promise.all(tabs.map(({id}) => id === undefined ? undefined :
-    chrome.tabs.sendMessage(id, {action: 'stopPageLoginWatch'}, {frameId: 0}).catch(() => {})));
+  await Promise.all(tabs.map(({id, url}) => id === undefined || !inScope(url ? webOrigin(url) : null)
+    ? undefined : chrome.tabs.sendMessage(id, {action: 'stopPageLoginWatch', scope}, {frameId: 0}).catch(() => {})));
 }
 
 function setSavePrompts(enabled: boolean): Promise<PopupReply> {
   const setting = autoFillSettings.then(async (): Promise<PopupReply> => {
-    const scripts = await chrome.scripting.getRegisteredContentScripts({ids: [savePromptsId]});
+    const scripts = await chrome.scripting.getRegisteredContentScripts({ids: saveScriptIds});
     if (enabled) {
       if (!await chrome.permissions.contains({origins: [globalAutoFillMatch]})) {
         return {error: 'savePromptsPermissionDenied'};
       }
       await chrome.storage.local.set({[savePromptsEnabledKey]: true});
-      if (!scripts.length) {
+      if (!scripts.some(({id}) => id === savePromptsId)) {
         await chrome.scripting.registerContentScripts([savePromptsScript]);
       }
+      await syncHttpSaveScript(true, scripts);
       await watchCurrentTab('js/save-prompts.js');
     } else {
       await chrome.storage.local.set({[savePromptsEnabledKey]: false});
-      if (scripts.length) await chrome.scripting.unregisterContentScripts({ids: [savePromptsId]});
+      if (scripts.length) await chrome.scripting.unregisterContentScripts({ids: scripts.map(({id}) => id)});
       await clearPendingLogins();
+      await chrome.permissions.remove({origins: [httpSavePromptsMatch]});
       if (await autoFillMode() === 'off') {
         await chrome.permissions.remove({origins: [globalAutoFillMatch]});
       }
@@ -545,8 +619,16 @@ async function handle(request: PopupRequest): Promise<PopupReply> {
   switch (request.action) {
     case 'load': {
       await autoFillSettings;
-      const [reply, mode, savePrompts] = await Promise.all([load(), autoFillMode(), savePromptsEnabled()]);
-      return {...reply, autoFillMode: mode, savePrompts};
+      const [reply, mode, savePrompts, origin] = await Promise.all([
+        load(), autoFillMode(), savePromptsEnabled(), currentWebOrigin(),
+      ]);
+      const settings = {...reply, autoFillMode: mode, savePrompts};
+      if (!origin) return settings;
+      const [blocked, needsHttpPermission] = await Promise.all([
+        isSiteSaveBlocked(origin),
+        origin.startsWith('http://') ? chrome.permissions.contains({origins: [httpSavePromptsMatch]}).then((granted) => !granted) : false,
+      ]);
+      return {...settings, saveSite: {origin, blocked, needsHttpPermission}};
     }
     case 'launchDesktop': {
       const reply = await sendToHost({version: 1, method: 'launchDesktop'});
@@ -575,6 +657,12 @@ async function handle(request: PopupRequest): Promise<PopupReply> {
       return generateForSite(request);
     case 'setSavePrompts':
       return setSavePrompts(request.enabled);
+    case 'setSiteSaveBlocked':
+      if (typeof request.blocked !== 'boolean' || typeof request.origin !== 'string' ||
+          await currentWebOrigin() !== request.origin) {
+        return {error: 'pageChanged'};
+      }
+      return setSiteSaveBlocked(request.origin, request.blocked);
     case 'saveLogin':
     case 'discardLogin':
       return updateDraft(request);
@@ -583,6 +671,7 @@ async function handle(request: PopupRequest): Promise<PopupReply> {
     case 'fill':
     case 'totp': {
       const {target, id, session} = request;
+      if (httpsOrigin(target.href) !== target.origin) return {error: 'unsupportedSite'};
       if (!await isActive(target)) return {error: 'pageChanged'};
       if (request.action === 'fill') {
         const probe = await runFill(target);
@@ -611,7 +700,8 @@ type LoginReminderRequest =
   | {action: 'confirmedPageLogin'; id: string}
   | {action: 'pageSaveGroups'; id: string}
   | ({action: 'savePageLogin'; id: string} & LoginSaveFields)
-  | {action: 'dismissLoginSave'; id: string};
+  | {action: 'dismissLoginSave'; id: string}
+  | {action: 'neverSavePageLogin'; id: string};
 
 type ContentRequest = LoginReminderRequest
   | {action: 'autoFill'; href: string}
@@ -639,7 +729,7 @@ chrome.runtime.onMessage.addListener((request: PopupRequest | ContentRequest, se
   }
   if (request.action === 'pageLoginSubmitted' || request.action === 'pendingPageLogin' ||
       request.action === 'confirmedPageLogin' || request.action === 'pageSaveGroups' || request.action === 'savePageLogin' ||
-      request.action === 'dismissLoginSave') {
+      request.action === 'dismissLoginSave' || request.action === 'neverSavePageLogin') {
     void handleLoginReminder(request, sender).then(respond, () => respond());
     return true;
   }
@@ -686,8 +776,9 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
 // The permission prompt may dismiss the popup before its promise resolves.
 // Finish only the setup initiated by that popup's explicit button click.
 chrome.permissions.onAdded.addListener(({origins}) => {
-  if (!origins?.includes(globalAutoFillMatch)) return;
+  if (!origins?.some((origin) => origin === globalAutoFillMatch || origin === httpSavePromptsMatch)) return;
   for (const [key, enable] of [[autoFillIntentKey, setAutoFill], [savePromptsIntentKey, setSavePrompts]] as const) {
+    if (key === autoFillIntentKey && !origins.includes(globalAutoFillMatch)) continue;
     void chrome.storage.session.get(key).then(async (values) => {
       const expiresAt = values[key];
       if (typeof expiresAt !== 'number' || expiresAt < Date.now()) return;
@@ -704,10 +795,13 @@ chrome.permissions.onRemoved.addListener(() => {
     }
     const scripts = await chrome.scripting.getRegisteredContentScripts();
     for (const script of scripts) {
-      if ((script.id.startsWith(autoFillPrefix) || script.id === savePromptsId) && script.matches &&
-          !await chrome.permissions.contains({origins: script.matches})) {
+      if ((script.id.startsWith(autoFillPrefix) || saveScriptIds.includes(script.id)) && script.matches &&
+          !await chrome.permissions.contains({
+            origins: script.id === httpSavePromptsId ? [globalAutoFillMatch, ...script.matches] : script.matches,
+          })) {
         await chrome.scripting.unregisterContentScripts({ids: [script.id]});
         if (script.id === savePromptsId) await clearPendingLogins();
+        if (script.id === httpSavePromptsId) await clearPendingLogins('http://');
       }
     }
   }).catch(() => {});

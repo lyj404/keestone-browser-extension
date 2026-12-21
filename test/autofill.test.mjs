@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {autoFillIntentKey, globalAutoFillId, globalAutoFillMatch, httpsOrigin, legacyAutoFillSite, savePromptsId} from '../dist/js/protocol.js';
+import {autoFillIntentKey, globalAutoFillId, globalAutoFillMatch, httpSavePromptsId, httpSavePromptsMatch, httpsOrigin, legacyAutoFillSite, savePromptsId} from '../dist/js/protocol.js';
 
 test('autofill scopes account choices to a permitted document and fetches only the selected login', async (t) => {
   const id = 'fixture-extension';
@@ -102,7 +102,8 @@ test('autofill scopes account choices to a permitted document and fetches only t
     const fromPopup = (request) => send(request, {id, url: popup});
     const toggle = (enabled) => fromPopup({action: 'setAutoFill', enabled});
 
-    assert.deepEqual(await fromPopup({action: 'load'}), {status: 'locked', autoFillMode: 'sites', savePrompts: false});
+    const saveSite = {origin: httpsOrigin(href), blocked: false, needsHttpPermission: false};
+    assert.deepEqual(await fromPopup({action: 'load'}), {status: 'locked', autoFillMode: 'sites', savePrompts: false, saveSite});
     nativeCalls.length = 0;
     assert.deepEqual(await attempt({...sender, url: secondHref}), {});
     assert.deepEqual(nativeCalls, []);
@@ -215,30 +216,38 @@ test('autofill scopes account choices to a permitted document and fetches only t
       }
 
       assert.deepEqual(await toggleSaving(true), {ok: true});
-      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'global', savePrompts: true});
+      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'global', savePrompts: true, saveSite});
       assert.deepEqual([...scripts.keys()], [globalAutoFillId, savePromptsId]);
+      grants.add(httpSavePromptsMatch);
+      await reload();
+      assert.deepEqual(scripts.get(httpSavePromptsId).matches, [httpSavePromptsMatch]);
+      assert.deepEqual(scripts.get(globalAutoFillId).matches, [globalAutoFillMatch]);
+      grants.delete(httpSavePromptsMatch);
+      permissionRemoved({origins: [httpSavePromptsMatch]});
+      assert.equal((await load()).savePrompts, true);
+      assert.equal(scripts.has(httpSavePromptsId), false);
 
       assert.deepEqual(await toggleSaving(false), {ok: true});
-      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'global', savePrompts: false});
+      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'global', savePrompts: false, saveSite});
       assert.deepEqual([...scripts.keys()], [globalAutoFillId]);
 
       assert.deepEqual(await toggleSaving(true), {ok: true});
       assert.deepEqual(await toggle(false), {ok: true});
-      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'off', savePrompts: true});
+      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'off', savePrompts: true, saveSite});
       assert.deepEqual([...scripts.keys()], [savePromptsId]);
 
       for (const key of Object.keys(local)) delete local[key];
       await reload({clearScripts: false});
-      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'off', savePrompts: true});
+      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'off', savePrompts: true, saveSite});
 
       grants.delete(globalAutoFillMatch);
       permissionRemoved({origins: [globalAutoFillMatch]});
-      assert.deepEqual(await load(), {status: 'locked', autoFillMode: 'off', savePrompts: false});
+      assert.deepEqual(await load(), {status: 'locked', autoFillMode: 'off', savePrompts: false, saveSite});
       grants.add(globalAutoFillMatch);
-      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'off', savePrompts: false});
+      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'off', savePrompts: false, saveSite});
 
       for (const key of Object.keys(local)) delete local[key];
-      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'off', savePrompts: false});
+      assert.deepEqual(await reload(), {status: 'locked', autoFillMode: 'off', savePrompts: false, saveSite});
       assert.equal(scripts.size, 0);
     });
   } finally {

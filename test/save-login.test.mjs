@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {httpSavePromptsMatch, webOrigin} from '../dist/js/protocol.js';
 
 test('generated and page login drafts save only from their tab and vault after confirmation', async () => {
   const id = 'fixture-extension';
@@ -10,8 +11,11 @@ test('generated and page login drafts save only from their tab and vault after c
   const pageLogin = {username: 'prefilled-user', password: 'b'.repeat(6)};
   const groups = [{id: 'root', label: 'Vault'}, {id: 'subgroup', label: 'Vault / Websites'}];
   const storage = new Map();
+  const preferences = new Map();
   const alarms = new Map();
   const nativeCalls = [];
+  let savedLogin;
+  let grantHttp = false;
   let documentId = 'register';
   let session = 'first-session';
   let vaultId = 'first-vault';
@@ -32,19 +36,31 @@ test('generated and page login drafts save only from their tab and vault after c
         switch (request.method) {
           case 'status': return {status: 'ready'};
           case 'listAccounts': return {accounts: [], session, vaultId};
+          case 'checkSavedLogin':
+            assert.equal(request.origin, webOrigin(tab.url));
+            if (request.vaultId !== vaultId) return {error: 'draftVaultChanged'};
+            return {saved: request.origin === savedLogin?.origin &&
+              request.username === savedLogin.username && request.password === savedLogin.password};
           case 'listSaveGroups':
             assert.equal(request.session, session);
             return request.offset === 0
               ? {vaultId, groups: [groups[0]], nextOffset: 1}
               : {vaultId, groups: [groups[1]]};
           case 'generatePassword': return {password};
-          case 'saveLogin': return {ok: true};
+          case 'saveLogin':
+            savedLogin = {origin: request.origin, username: request.username, password: request.password};
+            return {ok: true};
           default: assert.fail(request.method);
         }
       },
     },
     storage: {
-      local: {setAccessLevel: async () => {}, get: async () => ({}), set: async () => {}},
+      local: {
+        setAccessLevel: async () => {},
+        get: async () => Object.fromEntries(preferences),
+        set: async (values) => Object.entries(values).forEach(([key, value]) => preferences.set(key, value)),
+        remove: async (key) => preferences.delete(key),
+      },
       session: {
         get: async (key) => key === null ? Object.fromEntries(storage) : {[key]: storage.get(key)},
         set: async (values) => Object.entries(values).forEach(([key, value]) => storage.set(key, value)),
@@ -73,7 +89,10 @@ test('generated and page login drafts save only from their tab and vault after c
       onAlarm: {addListener: (callback) => expire = callback},
     },
     windows: {onFocusChanged: event},
-    permissions: {contains: async () => true, remove: async () => true, onAdded: event, onRemoved: event},
+    permissions: {
+      contains: async ({origins}) => grantHttp || !origins.includes(httpSavePromptsMatch),
+      remove: async () => true, onAdded: event, onRemoved: event,
+    },
   };
 
   try {
@@ -178,6 +197,70 @@ test('generated and page login drafts save only from their tab and vault after c
     assert.equal(nativeCalls.at(-1).groupId, 'subgroup');
     assert.equal(storage.size, 0);
     await send(submit, pageSender());
+    const repeated = await send({action: 'pendingPageLogin'}, pageSender());
+    assert.equal(await send({action: 'confirmedPageLogin', id: repeated.id}, pageSender()), undefined);
+    assert.equal(storage.size, 0);
+    assert.equal(alarms.size, 0);
+    assert.equal((await load()).inlineSavePending, undefined);
+
+    await send({...submit, password: 'c'.repeat(6)}, pageSender());
+    const changed = await send({action: 'pendingPageLogin'}, pageSender());
+    assert.equal((await send({action: 'confirmedPageLogin', id: changed.id}, pageSender())).prompt.username, pageLogin.username);
+    await send({action: 'dismissLoginSave', id: changed.id}, pageSender());
+
+    tab.url = 'http://example.test:8080/sign-in';
+    documentId = 'http-login';
+    const httpOrigin = webOrigin(tab.url);
+    assert.deepEqual((await load()).saveSite, {origin: httpOrigin, blocked: false, needsHttpPermission: true});
+    await send(submit, pageSender());
+    assert.equal(await send({action: 'pendingPageLogin'}, pageSender()), undefined);
+
+    grantHttp = true;
+    assert.deepEqual(await send({action: 'setSavePrompts', enabled: true}), {ok: true});
+    const httpTab = await load();
+    assert.equal(httpTab.saveSite.needsHttpPermission, false);
+    for (const action of ['fill', 'totp']) {
+      const read = {action, target: httpTab.target, session, id: 'entry'};
+      assert.deepEqual(await send(read), {error: 'unsupportedSite'});
+    }
+    assert.equal(await send({action: 'autoFill', href: tab.url}, pageSender()), undefined);
+    const promptForLogin = async () => {
+      await send(submit, pageSender());
+      const attempt = await send({action: 'pendingPageLogin'}, pageSender());
+      if (!attempt) return;
+      return send({action: 'confirmedPageLogin', id: attempt.id}, pageSender());
+    };
+    const httpPrompt = (await promptForLogin()).prompt;
+    const never = {action: 'neverSavePageLogin', id: httpPrompt.id};
+    assert.deepEqual(await send(never, {...pageSender(), documentId: 'foreign'}), {error: 'draftUnavailable'});
+    assert.deepEqual(await send(never, pageSender()), {ok: true});
+    await import('../dist/js/background.js?after-never-save');
+    assert.equal((await load()).saveSite.blocked, true);
+    tab.url = 'http://example.test:8080/another-login';
+    assert.equal(await promptForLogin(), undefined);
+    assert.equal(storage.size, 0);
+
+    tab.url = 'http://example.test:8081/sign-in';
+    assert.deepEqual(await send({action: 'setSiteSaveBlocked', origin: httpOrigin, blocked: false}), {error: 'pageChanged'});
+    const otherPort = (await promptForLogin()).prompt;
+    await send({action: 'dismissLoginSave', id: otherPort.id}, pageSender());
+    tab.url = 'https://example.test:8080/sign-in';
+    const secureSite = (await promptForLogin()).prompt;
+    await send({action: 'dismissLoginSave', id: secureSite.id}, pageSender());
+
+    tab.url = 'http://example.test:8080/sign-in';
+    assert.deepEqual(await send({action: 'setSiteSaveBlocked', origin: httpOrigin, blocked: false}), {ok: true});
+    assert.equal((await load()).saveSite.blocked, false);
+    const resumed = (await promptForLogin()).prompt;
+    assert.deepEqual(await send({
+      action: 'savePageLogin', id: resumed.id, title: 'HTTP login', groupId: 'subgroup',
+      session, username: pageLogin.username,
+    }, pageSender()), {ok: true});
+    assert.equal(nativeCalls.at(-1).origin, httpOrigin);
+    assert.equal(await promptForLogin(), undefined);
+
+    await send({...submit, password: 'd'.repeat(6)}, pageSender());
+    assert.ok(await send({action: 'pendingPageLogin'}, pageSender()));
     await send({action: 'setSavePrompts', enabled: false});
     assert.equal(storage.size, 0);
     assert.equal((await load()).draft, undefined);

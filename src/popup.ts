@@ -1,6 +1,6 @@
 import {
-  autoFillIntentKey, globalAutoFillMatch, savePromptsIntentKey,
-  type AutoFillMode, type LoadResult, type LoginDraft, type PopupReply, type PopupRequest, type SiteTarget,
+  autoFillIntentKey, globalAutoFillMatch, httpSavePromptsMatch, savePromptsIntentKey,
+  type AutoFillMode, type LoadResult, type LoginDraft, type PopupReply, type PopupRequest, type SaveSite, type SiteTarget,
 } from './protocol.js';
 
 const text = (key: string, substitutions?: string | string[]) =>
@@ -20,6 +20,9 @@ const disableSiteAutoFill = element<HTMLButtonElement>('disable-site-auto-fill')
 const generateForSite = element<HTMLButtonElement>('generate-for-site');
 const savePrompts = element<HTMLButtonElement>('save-prompts');
 const savePromptSettings = element('save-prompt-settings');
+const siteSaveSettings = element('site-save-settings');
+const toggleSiteSave = element<HTMLButtonElement>('toggle-site-save');
+const enableHttpSave = element<HTMLButtonElement>('enable-http-save');
 const savePanel = element('save-login');
 const saveForm = element<HTMLFormElement>('save-form');
 const saveEntryTitle = element<HTMLInputElement>('save-entry-title');
@@ -78,21 +81,32 @@ function showAutoFill(mode?: AutoFillMode) {
   disableSiteAutoFill.hidden = mode !== 'sites';
 }
 
-function showSavePrompts(enabled?: boolean) {
+function showSavePrompts(enabled?: boolean, site?: SaveSite) {
   savePromptSettings.hidden = enabled === undefined;
   savePrompts.textContent = text(enabled ? 'autoFillOn' : 'autoFillOff');
   savePrompts.setAttribute('aria-pressed', String(enabled === true));
-  savePrompts.onclick = () => void run(() => setSiteFeature('setSavePrompts', !enabled));
+  savePrompts.onclick = () => void run(() => setSiteFeature('setSavePrompts', !enabled, site?.needsHttpPermission));
+  siteSaveSettings.hidden = !site || (!enabled && !site.blocked);
+  if (!site) return;
+  toggleSiteSave.textContent = text(site.blocked ? 'resumeSiteSave' : 'neverSaveSite');
+  toggleSiteSave.onclick = () => void run(async () => {
+    const result = await send({action: 'setSiteSaveBlocked', origin: site.origin, blocked: !site.blocked});
+    if ('error' in result) await showActionError(result.error);
+    else await refresh();
+  });
+  enableHttpSave.hidden = !enabled || site.blocked || !site.needsHttpPermission;
+  enableHttpSave.onclick = () => void run(() => setSiteFeature('setSavePrompts', true, true));
 }
 
 const setAutoFill = (enabled: boolean) => setSiteFeature('setAutoFill', enabled);
 
-async function setSiteFeature(action: 'setAutoFill' | 'setSavePrompts', enabled: boolean) {
+async function setSiteFeature(action: 'setAutoFill' | 'setSavePrompts', enabled: boolean, includeHttp = false) {
   const auto = action === 'setAutoFill';
   const intentKey = auto ? autoFillIntentKey : savePromptsIntentKey;
   if (enabled) {
     const remember = chrome.storage.session.set({[intentKey]: Date.now() + 5 * 60_000});
-    const ask = chrome.permissions.request({origins: [globalAutoFillMatch]});
+    const origins = includeHttp ? [globalAutoFillMatch, httpSavePromptsMatch] : [globalAutoFillMatch];
+    const ask = chrome.permissions.request({origins});
     const [, granted] = await Promise.all([remember, ask]);
     if (!granted) {
       await chrome.storage.session.remove(intentKey);
@@ -151,6 +165,10 @@ function showVault(reply: LoadResult) {
     return;
   }
   const {target, session} = reply;
+  if (target.origin.startsWith('http://')) {
+    status.textContent = text('httpSaveOnly');
+    return;
+  }
   const matches = reply.accounts ?? [];
   const needsChoice = reply.truncated || matches.length > 1;
   status.textContent = reply.truncated ? text('truncated') : needsChoice
@@ -197,7 +215,7 @@ async function refresh() {
 function showLoad(reply: PopupReply) {
   launchDesktop.hidden = !('error' in reply && reply.error === 'desktopUnavailable');
   showAutoFill(reply.autoFillMode);
-  showSavePrompts(reply.savePrompts);
+  showSavePrompts(reply.savePrompts, reply.saveSite);
   if ('error' in reply) showLoadError(reply.error);
   else if ('status' in reply) showVault(reply);
 }

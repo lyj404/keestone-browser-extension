@@ -1,7 +1,8 @@
 // A classic script registered only after the user enables saving prompts.
 (() => {
   const context = globalThis as typeof globalThis & {keestoneSavePromptsStarted?: boolean};
-  if (context.keestoneSavePromptsStarted || window.top !== window || location.protocol !== 'https:') return;
+  if (context.keestoneSavePromptsStarted || window.top !== window ||
+      (location.protocol !== 'https:' && location.protocol !== 'http:')) return;
   context.keestoneSavePromptsStarted = true;
 
   type Pending = {id: string; expiresAt: number};
@@ -15,6 +16,7 @@
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   let confirmTimer: ReturnType<typeof setTimeout> | undefined;
   let observer: MutationObserver | undefined;
+  let closePrompt: (() => void) | undefined;
 
   const visible = (element: HTMLElement) => element.getClientRects().length > 0 &&
     getComputedStyle(element).visibility === 'visible' &&
@@ -74,6 +76,7 @@
   }
 
   function showPrompt({id, expiresAt, title, username}: PageSavePrompt) {
+    closePrompt?.();
     const text = (key: string) => chrome.i18n.getMessage(key);
     const host = document.createElement('div');
     const root = host.attachShadow({mode: 'closed'});
@@ -151,8 +154,11 @@
     const dismiss = document.createElement('button');
     dismiss.type = 'button';
     dismiss.textContent = text('saveAfterLoginDismiss');
+    const never = document.createElement('button');
+    never.type = 'button';
+    never.textContent = text('neverSaveSite');
     const footer = document.createElement('footer');
-    footer.append(retry, dismiss, save);
+    footer.append(retry, never, dismiss, save);
     form.append(field('saveEntryTitle', entryTitle), field('saveUsername', entryUsername),
       field('saveGroup', group), status, footer);
     dialog.append(heading, form);
@@ -162,10 +168,12 @@
 
     function remove() {
       clearTimeout(expiry);
+      if (closePrompt === remove) closePrompt = undefined;
       dialog.close();
       host.remove();
     }
     const expiry = setTimeout(remove, Math.max(0, expiresAt - Date.now()));
+    closePrompt = remove;
     const showError = (error: string) => {
       status.textContent = text(error) || text('internalError');
       retry.hidden = false;
@@ -210,6 +218,7 @@
       }
       save.disabled = true;
       dismiss.disabled = true;
+      never.disabled = true;
       retry.hidden = true;
       try {
         const result = await chrome.runtime.sendMessage({
@@ -229,6 +238,7 @@
       }
       save.disabled = false;
       dismiss.disabled = false;
+      never.disabled = false;
     });
     function discard(event: Event) {
       event.preventDefault();
@@ -237,6 +247,18 @@
       remove();
     }
     dismiss.addEventListener('click', discard);
+    never.addEventListener('click', async (event) => {
+      if (!event.isTrusted || never.disabled) return;
+      never.disabled = true;
+      save.disabled = true;
+      const result = await chrome.runtime.sendMessage({action: 'neverSavePageLogin', id}).catch(() => undefined);
+      if (result?.ok) remove();
+      else {
+        never.disabled = false;
+        save.disabled = !session;
+        showError(result?.error ?? 'internalError');
+      }
+    });
     dialog.addEventListener('cancel', discard);
     retry.addEventListener('click', (event) => {
       if (event.isTrusted) void loadGroups();
@@ -274,7 +296,7 @@
       stopWatching();
       try {
         const result = await chrome.runtime.sendMessage({action: 'confirmedPageLogin', id});
-        if (result?.ok && result.prompt?.expiresAt > Date.now()) showPrompt(result.prompt);
+        if (enabled && result?.ok && result.prompt?.expiresAt > Date.now()) showPrompt(result.prompt);
       } catch {
         // An extension reload clears the pending attempt.
       }
@@ -348,8 +370,11 @@
       void watchOutcome();
     }
     if (request?.action === 'stopPageLoginWatch') {
+      const {scope} = request;
+      if (scope && (scope === 'http://' ? location.protocol !== 'http:' : new URL(scope).origin !== location.origin)) return;
       enabled = false;
       stopWatching();
+      closePrompt?.();
     }
   });
   window.addEventListener('popstate', checkOutcome);

@@ -23,7 +23,7 @@ When the desktop app is disconnected, select **Start KeeStone** in the popup. Th
 
 ## Generate and save a website login
 
-1. Unlock your KeeStone vault and open the extension on an HTTPS website. Under **Password generator**, select **Generate and copy for this site**.
+1. Unlock your KeeStone vault and open the extension on an HTTP or HTTPS website. Under **Password generator**, select **Generate and copy for this site**.
 2. Paste the generated password on the site and finish signing in or registering. Return to the same site in the original tab and reopen the extension.
 3. Confirm or edit the title and username, choose a vault group, and select **Save to KeeStone**.
 
@@ -31,7 +31,9 @@ The draft is available for 15 minutes and clears when you close the tab. If KeeS
 
 ## Save after signing in
 
-Enable **Ask to save after signing in** in the extension and grant access to HTTPS sites. Unlock KeeStone and sign in as usual. When KeeStone recognizes the authenticated page, it opens a form with the title and username already filled in. Choose a group and save the entry directly from the form. This supports same-site navigation and JavaScript sign-in flows where the site exposes a recognizable signed-in interface, such as a sign-out control. Cross-site sign-ins and browser-restricted pages may be unavailable.
+Enable **Ask to save after signing in** in the extension and grant site access. To use save prompts on an HTTP site, open the extension there and grant HTTP access. Unlock KeeStone and sign in as usual. When KeeStone recognizes the authenticated page, it opens a form with the title and username already filled in. Choose a group and save the entry directly from the form.
+
+Choose **Never save for this site** to turn off save prompts for the current site. To restore prompts, open the popup on that site and choose **Resume saving prompts for this site**. The setting applies to the site's scheme, hostname, and port. The site must expose a recognizable signed-in interface, such as a sign-out control. Cross-site sign-ins and browser-restricted pages may be unavailable.
 
 ## Autofill
 

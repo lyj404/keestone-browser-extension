@@ -51,7 +51,7 @@
     "message": "Ask to save after signing in"
   },
   "savePromptsPermissionDenied": {
-    "message": "Allow access to HTTPS sites to see save prompts after signing in."
+    "message": "Allow site access to see save prompts after signing in."
   },
   "saveAfterLoginPrompt": {
     "message": "Save this login to KeeStone?"
@@ -61,6 +61,18 @@
   },
   "saveAfterLoginDismiss": {
     "message": "Don’t save"
+  },
+  "neverSaveSite": {
+    "message": "Never save for this site"
+  },
+  "resumeSiteSave": {
+    "message": "Resume saving prompts for this site"
+  },
+  "enableHttpSave": {
+    "message": "Allow saving on HTTP sites"
+  },
+  "httpSaveOnly": {
+    "message": "Saving is available on HTTP sites. Filling requires HTTPS."
   },
   "draftExists": {
     "message": "Save or discard the current login draft first."
@@ -197,7 +209,7 @@
     "message": "Unlock your vault in KeeStone, then refresh."
   },
   "unsupportedSite": {
-    "message": "Open an HTTPS website to find matching logins."
+    "message": "Open an HTTP or HTTPS website to use KeeStone here."
   },
   "pageChanged": {
     "message": "The page changed. Reopen the extension on the login page."

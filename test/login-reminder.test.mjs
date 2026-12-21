@@ -3,8 +3,8 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {runInNewContext} from 'node:vm';
 
-test('a generic login prompts only when signed-in UI appears after submission', async () => {
-  const location = {protocol: 'https:', pathname: '/signin'};
+async function verifyLoginReminder(protocol) {
+  const location = {protocol, pathname: '/signin'};
   const messages = [];
   const handlers = new Map();
   const timers = new Map();
@@ -88,4 +88,7 @@ test('a generic login prompts only when signed-in UI appears after submission', 
   assert.equal(confirmTimer(), scheduled);
   await scheduled.fn();
   assert.deepEqual(messages.at(-1), {action: 'confirmedPageLogin', id: 'fixture'});
-});
+}
+
+test('HTTPS login waits for signed-in UI before prompting', () => verifyLoginReminder('https:'));
+test('HTTP login waits for signed-in UI before prompting', () => verifyLoginReminder('http:'));

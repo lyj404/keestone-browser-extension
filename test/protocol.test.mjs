@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 
-import {globalAutoFillMatch, httpsOrigin, legacyAutoFillSite} from '../dist/js/protocol.js';
+import {globalAutoFillMatch, httpSavePromptsMatch, httpsOrigin, legacyAutoFillSite, webOrigin} from '../dist/js/protocol.js';
 
 const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
@@ -14,7 +14,7 @@ test('manifest is bound to the host allowlist and has scoped page access', () =>
   assert.equal(id, read('extension-id.txt').trim());
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.host_permissions, undefined);
-  assert.deepEqual(manifest.optional_host_permissions, [globalAutoFillMatch]);
+  assert.deepEqual(manifest.optional_host_permissions, [globalAutoFillMatch, httpSavePromptsMatch]);
   assert.equal(manifest.content_scripts, undefined);
   assert.equal(manifest.externally_connectable, undefined);
 });
@@ -39,4 +39,7 @@ test('browser origin uses the browser-normalized HTTPS host and effective port',
   assert.equal(httpsOrigin('https://example.com:65536'), null);
   assert.equal(httpsOrigin('https://example.com@other.example/'), null);
   assert.equal(httpsOrigin('chrome://settings'), null);
+  assert.equal(webOrigin('http://Example.com/path'), 'http://example.com:80');
+  assert.equal(webOrigin('http://[::1]:8080/login'), 'http://[::1]:8080');
+  assert.equal(webOrigin('http://user@example.com'), null);
 });

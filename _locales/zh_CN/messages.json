@@ -51,7 +51,7 @@
     "message": "登录成功后询问是否保存"
   },
   "savePromptsPermissionDenied": {
-    "message": "允许访问 HTTPS 网站后，才能在登录成功时显示保存提示。"
+    "message": "允许访问网站后，才能在登录成功时显示保存提示。"
   },
   "saveAfterLoginPrompt": {
     "message": "保存这次登录到 KeeStone？"
@@ -61,6 +61,18 @@
   },
   "saveAfterLoginDismiss": {
     "message": "不保存"
+  },
+  "neverSaveSite": {
+    "message": "此网站永不保存"
+  },
+  "resumeSiteSave": {
+    "message": "恢复此网站的保存提示"
+  },
+  "enableHttpSave": {
+    "message": "允许在 HTTP 网站上保存"
+  },
+  "httpSaveOnly": {
+    "message": "HTTP 网站支持保存账号，填充账号需要 HTTPS。"
   },
   "draftExists": {
     "message": "请先保存或丢弃当前登录草稿。"
@@ -197,7 +209,7 @@
     "message": "请在 KeeStone 中解锁密码库，然后刷新。"
   },
   "unsupportedSite": {
-    "message": "请打开 HTTPS 网站以查找匹配的登录条目。"
+    "message": "请打开 HTTP 或 HTTPS 网站以使用 KeeStone。"
   },
   "pageChanged": {
     "message": "页面已变化，请在登录页面重新打开扩展。"
